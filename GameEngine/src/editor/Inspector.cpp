@@ -2324,6 +2324,33 @@ void InspectorWindow::createFrameModel() {
             ImGui::EndDisabled();
         }
 
+        if (ImGui::CollapsingHeader("Model Wall-Slide-Ellipsoid")) {
+            renderData->rdDrawBoundingEllipsoid = collisionDebugDraw::ellipsoid;
+            auto model = modInstCamData->micModelList.at(modInstCamData->micSelectedModel);
+
+            glm::vec3 radii = model->getWallSlideEllipsoidRadii();
+            glm::vec3 offset = model->getWallSlideEllipsoidOffset();
+
+            bool changed = false;
+
+            ImGui::Text("Radii");
+            changed |= InputFloatWithArrows("Radius X", &radii.x, 0.5f);
+            changed |= InputFloatWithArrows("Radius Y", &radii.y, 0.5f);
+            changed |= InputFloatWithArrows("Radius Z", &radii.z, 0.5f);
+
+            ImGui::Text("Center-Offset");
+            changed |= InputFloatWithArrows("Offset X", &offset.x, 0.5f);
+            changed |= InputFloatWithArrows("Offset Y", &offset.y, 0.5f);
+            changed |= InputFloatWithArrows("Offset Z", &offset.z, 0.5f);
+
+            radii = glm::max(radii, glm::vec3(0.01f));
+
+            if (changed) {
+                model->setWallSlideEllipsoidRadii(radii);
+                model->setWallSlideEllipsoidOffset(offset);
+            }
+        }
+
         if (ImGui::CollapsingHeader("Model Feet Inverse Kinematics")) {
             size_t numberOfInstances = modInstCamData->micAssimpInstances.size() - 1;
 

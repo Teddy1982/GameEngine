@@ -708,6 +708,22 @@ void AssimpModel::setManualAABB(const glm::vec3& minPos, const glm::vec3& maxPos
     getModelSettings().mManualAabbMax = glm::vec3(maxPos);
 }
 
+void AssimpModel::setWallSlideEllipsoidRadii(glm::vec3 radii) {
+    mModelSettings.isWallSlideEllipsoidRadii = radii;
+}
+
+void AssimpModel::setWallSlideEllipsoidOffset(glm::vec3 offset) {
+    mModelSettings.isWallSlideEllipsoidOffset = offset;
+}
+
+glm::vec3 AssimpModel::getWallSlideEllipsoidRadii() {
+    return mModelSettings.isWallSlideEllipsoidRadii;
+}
+
+glm::vec3 AssimpModel::getWallSlideEllipsoidOffset() {
+    return mModelSettings.isWallSlideEllipsoidOffset;
+}
+
 void AssimpModel::cleanup(VkRenderData &renderData) {
   vkFreeDescriptorSets(renderData.rdVkbDevice.device, renderData.rdDescriptorPool, 1, &mTransformPerModelDescriptorSet);
   vkFreeDescriptorSets(renderData.rdVkbDevice.device, renderData.rdDescriptorPool, 1, &mMatrixMultPerModelDescriptorSet);

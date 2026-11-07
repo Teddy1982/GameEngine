@@ -102,7 +102,8 @@ enum class animationState : uint8_t {
 enum class collisionChecks : uint8_t {
   none = 0,
   boundingBox,
-  boundingSpheres
+  boundingSpheres,
+  boundingEllipsoids
 };
 
 enum class collisionDebugDraw : uint8_t {
@@ -110,6 +111,7 @@ enum class collisionDebugDraw : uint8_t {
   colliding,
   selected,
   editing,
+  ellipsoid,
   all
 };
 

@@ -274,23 +274,7 @@ void AssimpInstance::updateInstanceSpeed(float deltaTime) {
 }
 
 void AssimpInstance::updateInstancePosition(float deltaTime) {
-  if (!mInstanceSettings.isNoMovement) {
-    ModelSettings modSettings = mAssimpModel->getModelSettings();
-    /* rotate accel/speed according to instance azimuth -> WASD */
-    float sinRot = std::sin(glm::radians(mInstanceSettings.isWorldRotation.y)) * modSettings.msForwardSpeedFactor;
-    float cosRot = std::cos(glm::radians(mInstanceSettings.isWorldRotation.y)) * modSettings.msForwardSpeedFactor;
-    float xSpeed = mInstanceSettings.isSpeed.x * sinRot + mInstanceSettings.isSpeed.z * cosRot;
-    float zSpeed = mInstanceSettings.isSpeed.x * cosRot - mInstanceSettings.isSpeed.z * sinRot;
-
-    /* scale speed by scaling factor of the instance */
-    float speedFactor = mInstanceSettings.isScale;
-
-    mInstanceSettings.isWorldPosition.z += zSpeed * speedFactor * deltaTime;
-    mInstanceSettings.isWorldPosition.x += xSpeed * speedFactor * deltaTime;
-  }
-
-  /* set root node transform matrix, enabling instance movement */
-  updateModelRootMatrix();
+    applyInstanceMovementDelta(getRequestedMovementDelta(deltaTime));
 }
 
 void AssimpInstance::applyGravity(float deltaTime) {
@@ -571,6 +555,43 @@ void AssimpInstance::setFaceAnim(faceAnimation faceAnim) {
     mInstanceSettings.isFaceAnimWeight = 0.0f;
   }
   mInstanceSettings.isFaceAnimType = faceAnim;
+}
+
+glm::vec3 AssimpInstance::getRequestedMovementDelta(float deltaTime) const {
+    if (mInstanceSettings.isNoMovement) {
+        return glm::vec3(0.0f);
+    }
+
+    const ModelSettings modSettings = mAssimpModel->getModelSettings();
+
+    const float sinRot =
+        std::sin(glm::radians(mInstanceSettings.isWorldRotation.y)) *
+        modSettings.msForwardSpeedFactor;
+    const float cosRot =
+        std::cos(glm::radians(mInstanceSettings.isWorldRotation.y)) *
+        modSettings.msForwardSpeedFactor;
+
+    const float xSpeed =
+        mInstanceSettings.isSpeed.x * sinRot +
+        mInstanceSettings.isSpeed.z * cosRot;
+    const float zSpeed =
+        mInstanceSettings.isSpeed.x * cosRot -
+        mInstanceSettings.isSpeed.z * sinRot;
+
+    const float scale = mInstanceSettings.isScale;
+
+    return glm::vec3(
+        xSpeed * scale * deltaTime,
+        0.0f,
+        zSpeed * scale * deltaTime);
+}
+
+void AssimpInstance::applyInstanceMovementDelta(const glm::vec3& delta) {
+    if (!mInstanceSettings.isNoMovement) {
+        mInstanceSettings.isWorldPosition += delta;
+    }
+
+    updateModelRootMatrix();
 }
 
 void AssimpInstance::setFaceAnimWeight(float weight) {

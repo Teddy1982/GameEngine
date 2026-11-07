@@ -53,6 +53,7 @@
     <ClInclude Include="src\model\BehaviorData.h" />
     <ClInclude Include="src\model\BehaviorManager.h" />
     <ClInclude Include="src\model\CoordArrowsModel.h" />
+    <ClInclude Include="src\model\EllipsoidModel.h" />
     <ClInclude Include="src\model\InstanceSettings.h" />
     <ClInclude Include="src\model\LevelSettings.h" />
     <ClInclude Include="src\model\ModelSettings.h" />
@@ -74,6 +75,7 @@
     <ClInclude Include="src\tools\PathFinder.h" />
     <ClInclude Include="src\tools\Timer.h" />
     <ClInclude Include="src\tools\Tools.h" />
+    <ClInclude Include="src\tools\WallSlideSolver.h" />
     <ClInclude Include="src\tools\YamlParser.h" />
     <ClInclude Include="src\tools\YamlParserTypes.h" />
     <ClInclude Include="src\vulkan\Callbacks.h" />
@@ -146,6 +148,7 @@
     <ClCompile Include="src\model\AssimpSettingsContainer.cpp" />
     <ClCompile Include="src\model\BehaviorManager.cpp" />
     <ClCompile Include="src\model\CoordArrowsModel.cpp" />
+    <ClCompile Include="src\model\EllipsoidModel.cpp" />
     <ClCompile Include="src\model\RotationArrowsModel.cpp" />
     <ClCompile Include="src\model\ScaleArrowsModel.cpp" />
     <ClCompile Include="src\model\SingleInstanceBehavior.cpp" />

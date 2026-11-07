@@ -315,6 +315,12 @@
     <ClInclude Include="src\tools\Controls.h">
       <Filter>Headerdateien\tools</Filter>
     </ClInclude>
+    <ClInclude Include="src\tools\WallSlideSolver.h">
+      <Filter>Headerdateien\tools</Filter>
+    </ClInclude>
+    <ClInclude Include="src\model\EllipsoidModel.h">
+      <Filter>Headerdateien\model</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="imgui.cpp">
@@ -565,6 +571,9 @@
     </ClCompile>
     <ClCompile Include="src\tools\Controls.cpp">
       <Filter>Quelldateien\tools</Filter>
+    </ClCompile>
+    <ClCompile Include="src\model\EllipsoidModel.cpp">
+      <Filter>Quelldateien\model</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>

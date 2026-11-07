@@ -280,7 +280,12 @@ YAML::Emitter& operator<<(YAML::Emitter& out, const ModelSettings& settings) {
       out << YAML::Key << "aabb-max";
       out << YAML::Value << settings.mManualAabbMax;
   }
-
+  if (settings.isWallSlideEllipsoidRadii != glm::vec3(0.0f, 0.0f, 0.0f)) {
+      out << YAML::Key << "ellipsoid-radii";
+      out << YAML::Value << settings.isWallSlideEllipsoidRadii;
+      out << YAML::Key << "ellipsoid-offset";
+      out << YAML::Value << settings.isWallSlideEllipsoidOffset;
+  }
   return out;
 }
 

@@ -36,6 +36,7 @@
 #include "../tools/Tools.h"
 
 #include "../tools/Logger.h"
+#include "../tools/WallSlideSolver.h"
 #include "../editor/User_interface_globals.h"
 
 VkRenderer::VkRenderer(GLFWwindow *window) {
@@ -320,6 +321,11 @@ bool VkRenderer::init(unsigned int width, unsigned int height) {
 
   VertexBuffer::uploadData(mRenderData, mSelectedSphereVertexBuffer, mSelectedSphereMesh);
 
+  mEllipsoidMesh = mEllipsoidModel.createEllipsoidLineMesh(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.35f, 0.9f, 0.35f), glm::vec3(1.0f, 1.0f, 1.0f));
+  Logger::log(1, "%s: Ellipsoid line mesh storage initialized\n", __FUNCTION__);
+
+  VertexBuffer::uploadData(mRenderData, mEllipsoidVertexBuffer, mEllipsoidMesh);
+
   mSkyboxModel.init();
   VkSkyboxMesh skyboxMesh = mSkyboxModel.getVertexData();
   VertexBuffer::uploadData(mRenderData, mSkyboxBuffer, skyboxMesh);
@@ -356,14 +362,14 @@ bool VkRenderer::init(unsigned int width, unsigned int height) {
   }
 
   /* try to load the default configuration file */
-
+/*
   if (loadConfigFile(mDefaultConfigFileName)) {
     Logger::log(1, "%s: loaded default config file '%s'\n", __FUNCTION__, mDefaultConfigFileName.c_str());
   } else {
     Logger::log(1, "%s: could not load default config file '%s'\n", __FUNCTION__, mDefaultConfigFileName.c_str());
     /* clear everything and add null model/instance/settings container */
     createEmptyConfig();
-  }
+//  }
 
   mFrameTimer.start();
 
@@ -639,6 +645,7 @@ bool VkRenderer::saveConfigFile(std::string configFileName) {
 }
 
 void VkRenderer::createEmptyConfig() {
+  hierarchyWindow.gameObjects.clear();
   removeAllModelsAndInstances();
   inspectorWindow.resetPositionWindowOctreeView();
   loadDefaultFreeCam();
@@ -831,37 +838,33 @@ bool VkRenderer::deviceInit() {
   }
 
   /* force anisotropy */
+  /* Erforderliche Gerätefeatures */
   VkPhysicalDeviceFeatures requiredFeatures{};
   requiredFeatures.samplerAnisotropy = VK_TRUE;
+  requiredFeatures.geometryShader = VK_TRUE;
+  requiredFeatures.wideLines = VK_TRUE;
 
-  /* just get the first available device */
-  vkb::PhysicalDeviceSelector physicalDevSel{mRenderData.rdVkbInstance};
-  auto firstPysicalDevSelRet = physicalDevSel
-    .set_surface(mSurface)
-    .set_required_features(requiredFeatures)
-    .select();
+  vkb::PhysicalDeviceSelector physicalDevSel{ mRenderData.rdVkbInstance };
+  auto physicalDeviceRet = physicalDevSel
+      .set_surface(mSurface)
+      .set_required_features(requiredFeatures)
+      .select();
 
-  if (!firstPysicalDevSelRet) {
-    Logger::log(1, "%s error: could not get physical devices\n", __FUNCTION__);
-    return false;
+  if (!physicalDeviceRet) {
+      Logger::log(
+          1,
+          "%s error: could not find a physical device with samplerAnisotropy and geometryShader support\n",
+          __FUNCTION__);
+      return false;
   }
 
-  /* a 2nd call is required to enable all the supported features, like wideLines */
-  VkPhysicalDeviceFeatures physFeatures;
-  vkGetPhysicalDeviceFeatures(firstPysicalDevSelRet.value(), &physFeatures);
+  mRenderData.rdVkbPhysicalDevice = physicalDeviceRet.value();
 
-  auto secondPhysicalDevSelRet = physicalDevSel
-    .set_surface(mSurface)
-    .set_required_features(physFeatures)
-    .select();
-
-  if (!secondPhysicalDevSelRet) {
-    Logger::log(1, "%s error: could not get physical devices\n", __FUNCTION__);
-    return false;
-  }
-
-  mRenderData.rdVkbPhysicalDevice = secondPhysicalDevSelRet.value();
-  Logger::log(1, "%s: found physical device '%s'\n", __FUNCTION__, mRenderData.rdVkbPhysicalDevice.name.c_str());
+  Logger::log(
+      1,
+      "%s: found physical device '%s'\n",
+      __FUNCTION__,
+      mRenderData.rdVkbPhysicalDevice.name.c_str());
 
   /* required for dynamic buffer with world position matrices */
   VkDeviceSize minSSBOOffsetAlignment = mRenderData.rdVkbPhysicalDevice.properties.limits.minStorageBufferOffsetAlignment;
@@ -2806,6 +2809,11 @@ bool VkRenderer::createVertexBuffers() {
 
   if (!VertexBuffer::init(mRenderData, mSelectedSphereVertexBuffer, 1024)) {
       Logger::log(1, "%s error: could not create selected sphere vertex buffer\n", __FUNCTION__);
+      return false;
+  }
+
+  if (!VertexBuffer::init(mRenderData, mEllipsoidVertexBuffer, 1024)) {
+      Logger::log(1, "%s error: could not create ellipsoid vertex buffer\n", __FUNCTION__);
       return false;
   }
 
@@ -5308,93 +5316,94 @@ bool VkRenderer::checkForInstanceCollisions() {
 }
 
 void VkRenderer::checkForLevelCollisions() {
-  mLevelCollidingTriangleMesh->vertices.clear();
+    mLevelCollidingTriangleMesh->vertices.clear();
 
-  for (const auto& instance : mModelInstCamData.micAssimpInstances) {
-    InstanceSettings instSettings = instance->getInstanceSettings();
-    if (instSettings.isInstanceIndexPosition == 0) {
-      continue;
+    for (const auto& instance : mModelInstCamData.micAssimpInstances) {
+        InstanceSettings instSettings = instance->getInstanceSettings();
+        if (instSettings.isInstanceIndexPosition == 0) {
+            continue;
+        }
+        mRenderData.rdNumberOfCollidingTriangles += instSettings.isCollidingTriangles.size();
+
+        instance->setCurrentGroundTriangleIndex(-1);
+        for (const auto& tri : instSettings.isCollidingTriangles) {
+            glm::vec3 vertexColor = glm::vec3(1.0f, 1.0f, 1.0f);
+
+            /* check for slope */
+            bool isWalkable = false;
+
+            if (glm::dot(tri.normal, glm::vec3(0.0f, 1.0f, 0.0f)) >= std::cos(glm::radians(mRenderData.rdMaxLevelGroundSlopeAngle))) {
+                isWalkable = true;
+                /* find triangle we are walking on */
+                AABB instanceAABB = instance->getModel()->getAABB(instSettings);
+                float instanceHeight = instanceAABB.getMaxPos().y - instanceAABB.getMinPos().y;
+                float instanceHalfHeight = instanceHeight / 2.0f;
+                std::optional<glm::vec3> result = Tools::rayTriangleIntersection(instSettings.isWorldPosition +
+                    glm::vec3(0.0f, instanceHalfHeight, 0.0f), glm::vec3(0.0f, -instanceHeight, 0.0f), tri);
+                if (result.has_value()) {
+                    instance->setCurrentGroundTriangleIndex(tri.index);
+                }
+            }
+
+            /* stair handling */
+            bool isStair = false;
+            AABB triangleAABB;
+            triangleAABB.create(tri.points.at(0));
+            triangleAABB.addPoint(tri.points.at(1));
+            triangleAABB.addPoint(tri.points.at(2));
+
+            /* ignore triangles smaller than rdMaxStairHeight if they are on the foot of the instance */
+            if (triangleAABB.getMaxPos().y - triangleAABB.getMinPos().y < mRenderData.rdMaxStairstepHeight &&
+                triangleAABB.getMinPos().y > instSettings.isWorldPosition.y - mRenderData.rdMaxStairstepHeight &&
+                triangleAABB.getMaxPos().y < instSettings.isWorldPosition.y + mRenderData.rdMaxStairstepHeight) {
+                isStair = true;
+            }
+
+            /* check if upper bounds of structures are below foot level, offset max stair height high */
+            bool isBelowFootLevel = false;
+            if (triangleAABB.getMaxPos().y < instSettings.isWorldPosition.y + mRenderData.rdMaxStairstepHeight) {
+                isBelowFootLevel = true;
+            }
+
+            /* check if we have a ground triangle */
+            if (isWalkable || isStair || isBelowFootLevel) {
+                vertexColor = glm::vec3(0.0f, 0.0f, 1.0f);
+                mRenderData.rdNumberOfCollidingGroundTriangles++;
+            }
+            else {
+                vertexColor = glm::vec3(1.0f, 0.0f, 0.0f);
+                /* fire wall collision event only when instance is on ground */
+                if (instSettings.isInstanceOnGround) {
+                    mModelInstCamData.micNodeEventCallbackFunction(instance, nodeEvent::instanceToLevelCollision);
+                }
+            }
+
+            if (mRenderData.rdDrawLevelCollisionTriangles) {
+                VkLineVertex vert;
+                vert.color = vertexColor;
+                /* move wireframe overdraw a bit above the planes */
+                vert.position = glm::vec4(tri.points.at(0) + tri.normal * 0.01f, 1.0f);
+                mLevelCollidingTriangleMesh->vertices.push_back(vert);
+                vert.position = glm::vec4(tri.points.at(1) + tri.normal * 0.01f, 1.0f);
+                mLevelCollidingTriangleMesh->vertices.push_back(vert);
+
+                vert.position = glm::vec4(tri.points.at(1) + tri.normal * 0.01f, 1.0f);
+                mLevelCollidingTriangleMesh->vertices.push_back(vert);
+                vert.position = glm::vec4(tri.points.at(2) + tri.normal * 0.01f, 1.0f);
+                mLevelCollidingTriangleMesh->vertices.push_back(vert);
+
+                vert.position = glm::vec4(tri.points.at(2) + tri.normal * 0.01f, 1.0f);
+                mLevelCollidingTriangleMesh->vertices.push_back(vert);
+                vert.position = glm::vec4(tri.points.at(0) + tri.normal * 0.01f, 1.0f);
+                mLevelCollidingTriangleMesh->vertices.push_back(vert);
+
+                mLineIndexCount += mLevelCollidingTriangleMesh->vertices.size();
+                mLineMesh->vertices.insert(mLineMesh->vertices.end(),
+                    mLevelCollidingTriangleMesh->vertices.begin(),
+                    mLevelCollidingTriangleMesh->vertices.end());
+            }
+        }
     }
-    mRenderData.rdNumberOfCollidingTriangles += instSettings.isCollidingTriangles.size();
-
-    instance->setCurrentGroundTriangleIndex(-1);
-    for (const auto& tri : instSettings.isCollidingTriangles) {
-      glm::vec3 vertexColor = glm::vec3(1.0f, 1.0f, 1.0f);
-
-      /* check for slope */
-      bool isWalkable = false;
-
-      if (glm::dot(tri.normal, glm::vec3(0.0f, 1.0f, 0.0f)) >= std::cos(glm::radians(mRenderData.rdMaxLevelGroundSlopeAngle))) {
-        isWalkable = true;
-        /* find triangle we are walking on */
-        AABB instanceAABB = instance->getModel()->getAABB(instSettings);
-        float instanceHeight = instanceAABB.getMaxPos().y - instanceAABB.getMinPos().y;
-        float instanceHalfHeight = instanceHeight / 2.0f;
-        std::optional<glm::vec3> result = Tools::rayTriangleIntersection(instSettings.isWorldPosition +
-          glm::vec3(0.0f, instanceHalfHeight, 0.0f), glm::vec3(0.0f, -instanceHeight, 0.0f), tri);
-        if (result.has_value()) {
-          instance->setCurrentGroundTriangleIndex(tri.index);
-        }
-      }
-
-      /* stair handling */
-      bool isStair = false;
-      AABB triangleAABB;
-      triangleAABB.create(tri.points.at(0));
-      triangleAABB.addPoint(tri.points.at(1));
-      triangleAABB.addPoint(tri.points.at(2));
-
-      /* ignore triangles smaller than rdMaxStairHeight if they are on the foot of the instance */
-      if (triangleAABB.getMaxPos().y - triangleAABB.getMinPos().y < mRenderData.rdMaxStairstepHeight &&
-        triangleAABB.getMinPos().y > instSettings.isWorldPosition.y - mRenderData.rdMaxStairstepHeight &&
-        triangleAABB.getMaxPos().y < instSettings.isWorldPosition.y + mRenderData.rdMaxStairstepHeight) {
-        isStair = true;
-        }
-
-        /* check if upper bounds of structures are below foot level, offset max stair height high */
-        bool isBelowFootLevel = false;
-      if (triangleAABB.getMaxPos().y < instSettings.isWorldPosition.y + mRenderData.rdMaxStairstepHeight) {
-        isBelowFootLevel = true;
-      }
-
-      /* check if we have a ground triangle */
-      if (isWalkable || isStair || isBelowFootLevel) {
-        vertexColor = glm::vec3(0.0f, 0.0f, 1.0f);
-        mRenderData.rdNumberOfCollidingGroundTriangles++;
-      } else {
-        vertexColor = glm::vec3(1.0f, 0.0f, 0.0f);
-        /* fire wall collision event only when instance is on ground */
-        if (instSettings.isInstanceOnGround) {
-          mModelInstCamData.micNodeEventCallbackFunction(instance, nodeEvent::instanceToLevelCollision);
-        }
-      }
-
-      if (mRenderData.rdDrawLevelCollisionTriangles) {
-        VkLineVertex vert;
-        vert.color = vertexColor;
-        /* move wireframe overdraw a bit above the planes */
-        vert.position = glm::vec4(tri.points.at(0) + tri.normal * 0.01f, 1.0f);
-        mLevelCollidingTriangleMesh->vertices.push_back(vert);
-        vert.position = glm::vec4(tri.points.at(1) + tri.normal * 0.01f, 1.0f);
-        mLevelCollidingTriangleMesh->vertices.push_back(vert);
-
-        vert.position = glm::vec4(tri.points.at(1) + tri.normal * 0.01f, 1.0f);
-        mLevelCollidingTriangleMesh->vertices.push_back(vert);
-        vert.position = glm::vec4(tri.points.at(2) + tri.normal * 0.01f, 1.0f);
-        mLevelCollidingTriangleMesh->vertices.push_back(vert);
-
-        vert.position = glm::vec4(tri.points.at(2) + tri.normal * 0.01f, 1.0f);
-        mLevelCollidingTriangleMesh->vertices.push_back(vert);
-        vert.position = glm::vec4(tri.points.at(0) + tri.normal * 0.01f, 1.0f);
-        mLevelCollidingTriangleMesh->vertices.push_back(vert);
-
-        mLineIndexCount += mLevelCollidingTriangleMesh->vertices.size();
-        mLineMesh->vertices.insert(mLineMesh->vertices.end(),
-          mLevelCollidingTriangleMesh->vertices.begin(),
-          mLevelCollidingTriangleMesh->vertices.end());
-      }
-    }
-  }
 }
 
 void VkRenderer::checkForBorderCollisions() {
@@ -6108,45 +6117,47 @@ void VkRenderer::resetLevelData() {
 }
 
 void VkRenderer::drawCollisionDebug() {
-  /* draw AABB lines and bounding sphere of selected instance */
-  if (mRenderData.rdDrawCollisionAABBs == collisionDebugDraw::colliding ||
-    mRenderData.rdDrawCollisionAABBs == collisionDebugDraw::all ||
-    mRenderData.rdDrawCollisionAABBs == collisionDebugDraw::selected) {
-    std::set<int> uniqueInstanceIds;
+    if (mModelInstCamData.micSelectedInstance > 0) {
+        /* draw AABB lines and bounding sphere of selected instance */
+        if (mRenderData.rdDrawCollisionAABBs == collisionDebugDraw::colliding ||
+            mRenderData.rdDrawCollisionAABBs == collisionDebugDraw::all ||
+            mRenderData.rdDrawCollisionAABBs == collisionDebugDraw::selected) {
+            std::set<int> uniqueInstanceIds;
 
-    for (const auto& colliding : mModelInstCamData.micInstanceCollisions) {
-      uniqueInstanceIds.insert(colliding.first);
-      uniqueInstanceIds.insert(colliding.second);
-    }
+            for (const auto& colliding : mModelInstCamData.micInstanceCollisions) {
+                uniqueInstanceIds.insert(colliding.first);
+                uniqueInstanceIds.insert(colliding.second);
+            }
 
-    std::vector<std::shared_ptr<AssimpInstance>> instancestoDraw;
-    glm::vec4 aabbColor = glm::vec4(1.0f, 1.0f, 1.0f, 1.0f);
+            std::vector<std::shared_ptr<AssimpInstance>> instancestoDraw;
+            glm::vec4 aabbColor = glm::vec4(1.0f, 1.0f, 1.0f, 1.0f);
 
-    if (mRenderData.rdDrawCollisionAABBs == collisionDebugDraw::selected) {
-        instancestoDraw.push_back(mModelInstCamData.micAssimpInstances.at(mModelInstCamData.micSelectedInstance));
-        aabbColor = glm::vec4(1.0f, 1.0f, 0.0f, 1.0f);
-        drawAABBs(instancestoDraw, aabbColor);
-    }
-    
-    /* draw colliding instances in red */
-    if (mRenderData.rdDrawCollisionAABBs == collisionDebugDraw::colliding ||
-      mRenderData.rdDrawCollisionAABBs == collisionDebugDraw::all) {
-      for (const auto id : uniqueInstanceIds) {
-        instancestoDraw.push_back(mModelInstCamData.micAssimpInstances.at(id));
-      }
-      /* draw red lines for collisions */
-      aabbColor = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
-      drawAABBs(instancestoDraw, aabbColor);
-    }
+            if (mRenderData.rdDrawCollisionAABBs == collisionDebugDraw::selected) {
+                instancestoDraw.push_back(mModelInstCamData.micAssimpInstances.at(mModelInstCamData.micSelectedInstance));
+                aabbColor = glm::vec4(1.0f, 1.0f, 0.0f, 1.0f);
+                drawAABBs(instancestoDraw, aabbColor);
+            }
 
-    /* draw yellow lines for non-colliiding instances */
-    /* we can just overdraw the lines, thanks to the z-buffer the red lines stay :) */
-    if (mRenderData.rdDrawCollisionAABBs == collisionDebugDraw::all) {
-      instancestoDraw = mModelInstCamData.micAssimpInstances;
-      aabbColor = glm::vec4(1.0f, 1.0f, 0.0f, 1.0f);
-      drawAABBs(instancestoDraw, aabbColor);
+            /* draw colliding instances in red */
+            if (mRenderData.rdDrawCollisionAABBs == collisionDebugDraw::colliding ||
+                mRenderData.rdDrawCollisionAABBs == collisionDebugDraw::all) {
+                for (const auto id : uniqueInstanceIds) {
+                    instancestoDraw.push_back(mModelInstCamData.micAssimpInstances.at(id));
+                }
+                /* draw red lines for collisions */
+                aabbColor = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
+                drawAABBs(instancestoDraw, aabbColor);
+            }
+
+            /* draw yellow lines for non-colliiding instances */
+            /* we can just overdraw the lines, thanks to the z-buffer the red lines stay :) */
+            if (mRenderData.rdDrawCollisionAABBs == collisionDebugDraw::all) {
+                instancestoDraw = mModelInstCamData.micAssimpInstances;
+                aabbColor = glm::vec4(1.0f, 1.0f, 0.0f, 1.0f);
+                drawAABBs(instancestoDraw, aabbColor);
+            }
+        }
     }
-  }
 }
 
 bool VkRenderer::createSelectedBoundingSpheres() {
@@ -6255,6 +6266,17 @@ bool VkRenderer::createSelectedBoundingSpheres() {
   }
 
   return true;
+}
+
+void VkRenderer::createEllipsoid(const ModelSettings& modelSettings, const InstanceSettings& instanceSettings)
+{
+    const float scale = std::abs(instanceSettings.isScale);
+    const glm::vec3 center = instanceSettings.isWorldPosition + modelSettings.isWallSlideEllipsoidOffset * scale;
+    const glm::vec3 radii = modelSettings.isWallSlideEllipsoidRadii * scale;
+
+    mEllipsoidMesh = mEllipsoidModel.createEllipsoidLineMesh(center, radii, glm::vec3(1.0f));
+
+    VertexBuffer::uploadData(mRenderData, mEllipsoidVertexBuffer, mEllipsoidMesh);
 }
 
 bool VkRenderer::createCollidingBoundingSpheres() {
@@ -6796,12 +6818,71 @@ bool VkRenderer::draw(float deltaTime) {
           instances.at(i)->setInstanceOnGround(instanceOnGround);
           instances.at(i)->applyGravity(deltaTime);
           mRenderData.rdLevelCollisionTime += mLevelCollisionTimer.stop();
-
+        
+          /* TEST */
           /* update instance speed and position */
-          instances.at(i)->updateInstanceSpeed(deltaTime);
-          instances.at(i)->updateInstancePosition(deltaTime);
+          //instances.at(i)->updateInstanceSpeed(deltaTime);
+          //instances.at(i)->updateInstancePosition(deltaTime);
+          
+          auto instance = instances.at(i);
 
-          mWorldPosMatrices.at(instanceToStore + i) = instances.at(i)->getWorldTransformMatrix();
+          /* Geschwindigkeit zuerst aktualisieren */
+          instances.at(i)->updateInstanceSpeed(deltaTime);
+ 
+          const int selectedIndex = mModelInstCamData.micSelectedInstance;
+          const auto& allInstances = mModelInstCamData.micAssimpInstances;
+
+          const bool selectedIndexValid =
+              selectedIndex > 0 &&
+              static_cast<std::size_t>(selectedIndex) < allInstances.size() &&
+              allInstances[selectedIndex] != nullptr;
+
+          if (selectedIndexValid && instance == allInstances[selectedIndex]) {
+              const ModelSettings modSettings = mModelInstCamData.micModelList.at(mModelInstCamData.micSelectedModel)->getModelSettings();
+              const InstanceSettings instSettings = mModelInstCamData.micAssimpInstances.at(mModelInstCamData.micSelectedInstance)->getInstanceSettings();
+
+              /* Geplante Verschiebung für diesen Frame */
+              const glm::vec3 requestedDelta =
+                  instance->getRequestedMovementDelta(deltaTime);
+
+              /* Feste Ellipsoidform statt animierter AABB */
+              const float scale = std::abs(instSettings.isScale);
+              const glm::vec3 radii =
+                  modSettings.isWallSlideEllipsoidRadii * scale;
+              const glm::vec3 offset =
+                  modSettings.isWallSlideEllipsoidOffset * scale;
+
+              /* isWorldPosition ist der Fußpunkt des Charakters */
+              const glm::vec3 startCenter = instSettings.isWorldPosition + offset;
+
+              /* Broad-Phase-Suchbox über den gesamten Bewegungsweg */
+              const glm::vec3 startMin = startCenter - radii;
+              const glm::vec3 startMax = startCenter + radii;
+              const glm::vec3 endMin = startMin + requestedDelta;
+              const glm::vec3 endMax = startMax + requestedDelta;
+              const glm::vec3 padding(0.01f);
+
+              const glm::vec3 sweptMin = glm::min(startMin, endMin) - padding;
+              const glm::vec3 sweptMax = glm::max(startMax, endMax) + padding;
+
+              const BoundingBox3D sweptBox(sweptMin, sweptMax - sweptMin);
+
+              const std::vector<MeshTriangle> movementTriangles = mTriangleOctree->query(sweptBox);
+
+              /* Bewegung gegen die Leveldreiecke auflösen */
+              const glm::vec3 resolvedCenter = WallSlide::resolveEllipsoidSlide(startCenter, requestedDelta, radii, movementTriangles);
+
+              const glm::vec3 correctedDelta = resolvedCenter - startCenter;
+
+              /* Setzt die Position und aktualisiert die Root-Matrix. */
+              instance->applyInstanceMovementDelta(correctedDelta);
+          }
+          else {
+              instances.at(i)->updateInstancePosition(deltaTime);
+          }
+
+          //--------------------------------------------------------
+          mWorldPosMatrices.at(instanceToStore + i) = instance->getWorldTransformMatrix();
 
           /* path update */
           if (mRenderData.rdEnableNavigation && instSettings.isNavigationEnabled) {
@@ -7872,6 +7953,28 @@ bool VkRenderer::draw(float deltaTime) {
       break;
   }
 
+  if (mRenderData.rdDrawBoundingEllipsoid == collisionDebugDraw::ellipsoid) {
+      const int index = mModelInstCamData.micSelectedInstance;
+      const auto& instances = mModelInstCamData.micAssimpInstances;
+
+      if (index > 0 && static_cast<std::size_t>(index) < instances.size() && instances[index]) {
+          const auto instanceSettings = instances[index]->getInstanceSettings();
+          const auto modelSettings = mModelInstCamData.micModelList.at(mModelInstCamData.micSelectedModel)->getModelSettings();
+
+          createEllipsoid(modelSettings, instanceSettings);
+      }
+
+      // Dieselbe Pipeline und Descriptor-Sets wie beim mLineMesh-Zeichnen binden.
+      vkCmdBindPipeline(mRenderData.rdLineCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, mRenderData.rdLinePipeline);
+
+      vkCmdBindDescriptorSets(mRenderData.rdLineCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+          mRenderData.rdLinePipelineLayout, 0, 1, &mRenderData.rdLineDescriptorSet, 0, nullptr);
+
+      VkDeviceSize vertexOffset = 0;
+      vkCmdBindVertexBuffers(mRenderData.rdLineCommandBuffer, 0, 1, &mEllipsoidVertexBuffer.buffer, &vertexOffset);
+      vkCmdDraw(mRenderData.rdLineCommandBuffer, static_cast<uint32_t>(mEllipsoidMesh.vertices.size()), 1, 0, 0);
+  }
+
   /* draw colliding spheres */
   /* TEST */
   if (mCollidingSphereCount > 0) {
@@ -7919,6 +8022,7 @@ bool VkRenderer::draw(float deltaTime) {
           vkCmdDraw(mRenderData.rdLineCommandBuffer, sphereVertexCount, count, 0, 0);
       }
   }
+
   //------------------------------------------------------------------
   mRenderData.rdCollisionDebugDrawTime += mCollisionDebugDrawTimer.stop();
 
@@ -8166,6 +8270,7 @@ void VkRenderer::cleanup() {
   VertexBuffer::cleanup(mRenderData, mLineVertexBuffer);
   VertexBuffer::cleanup(mRenderData, mSphereVertexBuffer);
   VertexBuffer::cleanup(mRenderData, mSelectedSphereVertexBuffer);
+  VertexBuffer::cleanup(mRenderData, mEllipsoidVertexBuffer);
   VertexBuffer::cleanup(mRenderData, mLevelAABBVertexBuffer);
   VertexBuffer::cleanup(mRenderData, mLevelOctreeVertexBuffer);
   VertexBuffer::cleanup(mRenderData, mLevelWireframeVertexBuffer);

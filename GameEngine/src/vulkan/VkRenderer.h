@@ -30,6 +30,7 @@
 #include "../model/RotationArrowsModel.h"
 #include "../model/ScaleArrowsModel.h"
 #include "../model/SphereModel.h"
+#include "../model/EllipsoidModel.h"
 #include "../model/AssimpModel.h"
 #include "../model/AssimpInstance.h"
 #include "../octree/Octree.h"
@@ -136,6 +137,7 @@ class VkRenderer {
     VkVertexBufferData mLineVertexBuffer{};
     VkVertexBufferData mSphereVertexBuffer{};
     VkVertexBufferData mSelectedSphereVertexBuffer{};
+    VkVertexBufferData mEllipsoidVertexBuffer{};
     VkVertexBufferData mLevelAABBVertexBuffer{};
     VkVertexBufferData mLevelOctreeVertexBuffer{};
     VkVertexBufferData mLevelWireframeVertexBuffer{};
@@ -189,6 +191,9 @@ class VkRenderer {
     VkLineMesh mSphereMesh{};
     VkLineMesh mCollidingSphereMesh{};
     VkLineMesh mSelectedSphereMesh{};
+
+    EllipsoidModel mEllipsoidModel{};
+    VkLineMesh mEllipsoidMesh{};
 
     unsigned int mLineIndexCount = 0;
     uint32_t mCollidingSphereCount = 0;
@@ -265,6 +270,8 @@ class VkRenderer {
     bool createCollidingBoundingSpheres();
     bool createAllBoundingSpheres();
     std::map<int, std::vector<glm::vec4>> mBoundingSpheresPerInstance{};
+
+    void createEllipsoid(const ModelSettings& modSettings, const InstanceSettings& settings);
 
     bool checkForInstanceCollisions();
     void checkForBorderCollisions();

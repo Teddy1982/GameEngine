@@ -265,6 +265,18 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
                 }
                 ImGui::EndMenu();
             }
+            if (ImGui::BeginMenu("Bounding Ellipsoid")) {
+                if (ImGui::RadioButton("None##Ellipsoid",
+                    renderData.rdDrawBoundingEllipsoid == collisionDebugDraw::none)) {
+                    renderData.rdDrawBoundingEllipsoid = collisionDebugDraw::none;
+                }
+                if (ImGui::RadioButton("Selected##Ellipsoid",
+                    renderData.rdDrawBoundingEllipsoid == collisionDebugDraw::ellipsoid)) {
+                    renderData.rdDrawBoundingEllipsoid = collisionDebugDraw::ellipsoid;
+                }
+                ImGui::EndMenu();
+            }
+
             ImGui::EndMenu();
         }
 

@@ -85,6 +85,9 @@ class AssimpInstance {
     void setPathToTarget(std::vector<int> indices);
     std::vector<int> getPathToTarget();
 
+    glm::vec3 getRequestedMovementDelta(float deltaTime) const;
+    void applyInstanceMovementDelta(const glm::vec3& delta);
+
     std::uint64_t id;
 
 private:

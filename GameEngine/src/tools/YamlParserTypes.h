@@ -579,6 +579,8 @@ namespace YAML {
       node["bounding-sphere-adjustment"] = rhs.msBoundingSphereAdjustments;
       node["aabb-min"] = rhs.mManualAabbMin;
       node["aabb-max"] = rhs.mManualAabbMax;
+      node["ellipsoid-radii"] = rhs.isWallSlideEllipsoidRadii;
+      node["ellipsoid-offset"] = rhs.isWallSlideEllipsoidOffset;
       clips = node["head-movement-mappings"];
       for (const auto& state : rhs.msHeadMoveClipMappings) {
         clips[state.first] = state.second;
@@ -714,7 +716,26 @@ namespace YAML {
           rhs.mManualAabbMin = defaultSettings.mManualAabbMin;
           rhs.mManualAabbMax = defaultSettings.mManualAabbMax;
       }
+      rhs.isWallSlideEllipsoidRadii = defaultSettings.isWallSlideEllipsoidRadii;
+      rhs.isWallSlideEllipsoidOffset = defaultSettings.isWallSlideEllipsoidOffset;
+      try {
+          if (node["ellipsoid-radii"]) {
+              rhs.isWallSlideEllipsoidRadii = node["ellipsoid-radii"].as<glm::vec3>();
+          }
+          if (node["ellipsoid-offset"]) {
+              rhs.isWallSlideEllipsoidOffset = node["ellipsoid-offset"].as<glm::vec3>();
+          }
+      }
+      catch (const YAML::Exception& e) {
+          Logger::log(
+              1,
+              "%s warning: could not parse Ellipsoid settings of model '%s': %s\n",
+              __FUNCTION__, rhs.msModelFilename.c_str(), e.what()
+          );
 
+          rhs.isWallSlideEllipsoidRadii = defaultSettings.isWallSlideEllipsoidRadii;
+          rhs.isWallSlideEllipsoidOffset = defaultSettings.isWallSlideEllipsoidOffset;
+      }
       return true;
     }
   };
