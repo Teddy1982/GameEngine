@@ -14,6 +14,30 @@
 
 namespace YAML {
   /* support GLM types */
+    template <>
+    struct convert<glm::vec2> {
+        static Node encode(const glm::vec2& value)
+        {
+            Node node(NodeType::Sequence);
+            node.push_back(value.x);
+            node.push_back(value.y);
+            return node;
+        }
+
+        static bool decode(const Node& node, glm::vec2& value)
+        {
+            if (!node.IsSequence() || node.size() != 2) {
+                Logger::log(1, "%s error: glm::vec2 must be a sequence and have 2 elements\n", __FUNCTION__);
+                return false;
+            }
+
+            const float x = node[0].as<float>();
+            const float y = node[1].as<float>();
+            value = glm::vec2(x, y);
+            return true;
+        }
+    };
+    
   template<>
   struct convert<glm::vec3> {
     static Node encode(const glm::vec3& rhs) {
@@ -579,8 +603,9 @@ namespace YAML {
       node["bounding-sphere-adjustment"] = rhs.msBoundingSphereAdjustments;
       node["aabb-min"] = rhs.mManualAabbMin;
       node["aabb-max"] = rhs.mManualAabbMax;
-      node["ellipsoid-radii"] = rhs.isWallSlideEllipsoidRadii;
-      node["ellipsoid-offset"] = rhs.isWallSlideEllipsoidOffset;
+      node["capsule-dimensions"] = rhs.mCapsuleDimensions;
+      node["capsule-offset"] = rhs.mCapsuleOffset;
+      node["capsule-segments"] = rhs.mCapsuleSegments;
       clips = node["head-movement-mappings"];
       for (const auto& state : rhs.msHeadMoveClipMappings) {
         clips[state.first] = state.second;
@@ -716,25 +741,30 @@ namespace YAML {
           rhs.mManualAabbMin = defaultSettings.mManualAabbMin;
           rhs.mManualAabbMax = defaultSettings.mManualAabbMax;
       }
-      rhs.isWallSlideEllipsoidRadii = defaultSettings.isWallSlideEllipsoidRadii;
-      rhs.isWallSlideEllipsoidOffset = defaultSettings.isWallSlideEllipsoidOffset;
+      rhs.mCapsuleDimensions = defaultSettings.mCapsuleDimensions;
+      rhs.mCapsuleOffset = defaultSettings.mCapsuleOffset;
+      rhs.mCapsuleSegments = defaultSettings.mCapsuleSegments;
       try {
-          if (node["ellipsoid-radii"]) {
-              rhs.isWallSlideEllipsoidRadii = node["ellipsoid-radii"].as<glm::vec3>();
+          if (node["capsule-dimensions"]) {
+              rhs.mCapsuleDimensions = node["capsule-dimensions"].as<glm::vec2>();
           }
-          if (node["ellipsoid-offset"]) {
-              rhs.isWallSlideEllipsoidOffset = node["ellipsoid-offset"].as<glm::vec3>();
+          if (node["capsule-offset"]) {
+              rhs.mCapsuleOffset = node["capsule-offset"].as<glm::vec3>();
+          }
+          if (node["capsule-segments"]) {
+              rhs.mCapsuleSegments = node["capsule-segments"].as<glm::vec2>();
           }
       }
       catch (const YAML::Exception& e) {
           Logger::log(
               1,
-              "%s warning: could not parse Ellipsoid settings of model '%s': %s\n",
+              "%s warning: could not parse Capsule settings of model '%s': %s\n",
               __FUNCTION__, rhs.msModelFilename.c_str(), e.what()
           );
 
-          rhs.isWallSlideEllipsoidRadii = defaultSettings.isWallSlideEllipsoidRadii;
-          rhs.isWallSlideEllipsoidOffset = defaultSettings.isWallSlideEllipsoidOffset;
+          rhs.mCapsuleDimensions = defaultSettings.mCapsuleDimensions;
+          rhs.mCapsuleOffset = defaultSettings.mCapsuleOffset;
+          rhs.mCapsuleSegments = defaultSettings.mCapsuleSegments;
       }
       return true;
     }

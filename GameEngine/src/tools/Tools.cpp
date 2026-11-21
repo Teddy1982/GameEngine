@@ -150,11 +150,3 @@ std::vector<std::string> Tools::getDirectoryContent(std::string path, std::strin
 
   return files;
 }
-
-glm::vec3 Tools::pointOnEllipsoid(const glm::vec3& center, const glm::vec3& radii, float latitude, float longitude)
-{
-    return center + glm::vec3(
-        radii.x * std::cos(latitude) * std::cos(longitude),
-        radii.y * std::sin(latitude),
-        radii.z * std::cos(latitude) * std::sin(longitude));
-}

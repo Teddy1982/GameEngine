@@ -20,8 +20,9 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\editor\Enums.h" />
-    <ClInclude Include="src\editor\Hierarchy.h" />
+    <ClInclude Include="src\editor\GameObjectHierarchy.h" />
     <ClInclude Include="src\editor\Inspector.h" />
+    <ClInclude Include="src\editor\LevelHierarchy.h" />
     <ClInclude Include="src\editor\Project.h" />
     <ClInclude Include="src\editor\User_interface_globals.h" />
     <ClInclude Include="src\gameobject\GameObject.h" />
@@ -41,6 +42,7 @@
     <ClInclude Include="src\graphnodes\SequenceNode.h" />
     <ClInclude Include="src\graphnodes\TestNode.h" />
     <ClInclude Include="src\graphnodes\WaitNode.h" />
+    <ClInclude Include="src\level\Level.h" />
     <ClInclude Include="src\model\AssimpAnimChannel.h" />
     <ClInclude Include="src\model\AssimpAnimClip.h" />
     <ClInclude Include="src\model\AssimpBone.h" />
@@ -53,7 +55,7 @@
     <ClInclude Include="src\model\BehaviorData.h" />
     <ClInclude Include="src\model\BehaviorManager.h" />
     <ClInclude Include="src\model\CoordArrowsModel.h" />
-    <ClInclude Include="src\model\EllipsoidModel.h" />
+    <ClInclude Include="src\model\CapsuleModel.h" />
     <ClInclude Include="src\model\InstanceSettings.h" />
     <ClInclude Include="src\model\LevelSettings.h" />
     <ClInclude Include="src\model\ModelSettings.h" />
@@ -117,8 +119,9 @@
     <ClCompile Include="imgui_widgets.cpp" />
     <ClCompile Include="imnodes.cpp" />
     <ClCompile Include="Main.cpp" />
-    <ClCompile Include="src\editor\Hierarchy.cpp" />
+    <ClCompile Include="src\editor\GameObjectHierarchy.cpp" />
     <ClCompile Include="src\editor\Inspector.cpp" />
+    <ClCompile Include="src\editor\LevelHierarchy.cpp" />
     <ClCompile Include="src\editor\Project.cpp" />
     <ClCompile Include="src\editor\User_interface_globals.cpp" />
     <ClCompile Include="src\graphnodes\ActionNode.cpp" />
@@ -148,7 +151,7 @@
     <ClCompile Include="src\model\AssimpSettingsContainer.cpp" />
     <ClCompile Include="src\model\BehaviorManager.cpp" />
     <ClCompile Include="src\model\CoordArrowsModel.cpp" />
-    <ClCompile Include="src\model\EllipsoidModel.cpp" />
+    <ClCompile Include="src\model\CapsuleModel.cpp" />
     <ClCompile Include="src\model\RotationArrowsModel.cpp" />
     <ClCompile Include="src\model\ScaleArrowsModel.cpp" />
     <ClCompile Include="src\model\SingleInstanceBehavior.cpp" />

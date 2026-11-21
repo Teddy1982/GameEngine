@@ -50,6 +50,7 @@ struct ModelSettings {
   glm::vec3 mManualAabbMin{ 0.0f };
   glm::vec3 mManualAabbMax{ 0.0f };
 
-  glm::vec3 isWallSlideEllipsoidRadii{ 0.35f, 0.9f, 0.35f };
-  glm::vec3 isWallSlideEllipsoidOffset{ 0.0f, 0.9f, 0.0f };
+  glm::vec2 mCapsuleDimensions{ 0.35f, 0.9f};
+  glm::vec3 mCapsuleOffset{ 0.0f, 0.9f, 0.0f};
+  glm::vec2 mCapsuleSegments{ 12, 24 };
 };

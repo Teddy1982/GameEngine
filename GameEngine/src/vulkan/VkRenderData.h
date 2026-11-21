@@ -224,7 +224,7 @@ struct VkRenderData {
 
   collisionDebugDraw rdDrawCollisionAABBs = collisionDebugDraw::none;
   collisionDebugDraw rdDrawBoundingSpheres = collisionDebugDraw::none;
-  collisionDebugDraw rdDrawBoundingEllipsoid = collisionDebugDraw::none;
+  collisionDebugDraw rdDrawBoundingCapsules = collisionDebugDraw::none;
 
   uint32_t rdEditedSphereIndex = 0;
 

@@ -708,20 +708,28 @@ void AssimpModel::setManualAABB(const glm::vec3& minPos, const glm::vec3& maxPos
     getModelSettings().mManualAabbMax = glm::vec3(maxPos);
 }
 
-void AssimpModel::setWallSlideEllipsoidRadii(glm::vec3 radii) {
-    mModelSettings.isWallSlideEllipsoidRadii = radii;
+void AssimpModel::setCapsuleDimensions(glm::vec2 radii) {
+    mModelSettings.mCapsuleDimensions = radii;
 }
 
-void AssimpModel::setWallSlideEllipsoidOffset(glm::vec3 offset) {
-    mModelSettings.isWallSlideEllipsoidOffset = offset;
+void AssimpModel::setCapsuleOffset(glm::vec3 offset) {
+    mModelSettings.mCapsuleOffset = offset;
 }
 
-glm::vec3 AssimpModel::getWallSlideEllipsoidRadii() {
-    return mModelSettings.isWallSlideEllipsoidRadii;
+void AssimpModel::setCapsuleSegments(glm::ivec2 segments) {
+    mModelSettings.mCapsuleSegments = segments;
 }
 
-glm::vec3 AssimpModel::getWallSlideEllipsoidOffset() {
-    return mModelSettings.isWallSlideEllipsoidOffset;
+glm::vec2 AssimpModel::getCapsuleDimensions() {
+    return mModelSettings.mCapsuleDimensions;
+}
+
+glm::vec3 AssimpModel::getCapsuleOffset() {
+    return mModelSettings.mCapsuleOffset;
+}
+
+glm::ivec2 AssimpModel::getCapsuleSegments() {
+    return mModelSettings.mCapsuleSegments;
 }
 
 void AssimpModel::cleanup(VkRenderData &renderData) {

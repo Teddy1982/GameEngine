@@ -166,7 +166,7 @@ void ProjectWindow::createFrame()
                                             gameObject.instance = instances.at(index);
                                             gameObject.fileType = type.second;
 
-                                            hierarchyWindow.addGameObject(std::move(gameObject));
+                                            gameObjectHierarchy.addGameObject(std::move(gameObject));
                                         }
                                         else {
                                             Logger::log(

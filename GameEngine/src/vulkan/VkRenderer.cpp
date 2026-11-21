@@ -52,6 +52,7 @@ bool VkRenderer::init(unsigned int width, unsigned int height) {
   /* init app mode map first */
   mRenderData.mAppModeMap[appMode::edit] = "Edit";
   mRenderData.mAppModeMap[appMode::view] = "View";
+  mRenderData.mAppModeMap[appMode::play] = "Play";
 
   /* save orig window title, add current mode */
   mOrigWindowTitle = mModelInstCamData.micGetWindowTitleFunction();
@@ -265,10 +266,12 @@ bool VkRenderer::init(unsigned int width, unsigned int height) {
   mModelInstCamData.micHeadMoveAnimationNameMap[headMoveDirection::up] = "Up";
   mModelInstCamData.micHeadMoveAnimationNameMap[headMoveDirection::down] = "Down";
 
+  mUserInterface.setModelInstanceCamData(mModelInstCamData);
   projectWindow.setModelInstanceCamData(mModelInstCamData);
-  hierarchyWindow.setModelInstanceCamData(mModelInstCamData);
+  gameObjectHierarchy.setModelInstanceCamData(mModelInstCamData);
   inspectorWindow.init(mRenderData);
   inspectorWindow.setModelInstanceCamData(mModelInstCamData);
+  levelHierarchy.setModelInstanceCamData(mModelInstCamData);
 
   /* simple color and intensity mapping to timestamps */
   mRenderData.rdTimeOfDayLightSettings[timeOfDay::midnight] =
@@ -321,10 +324,10 @@ bool VkRenderer::init(unsigned int width, unsigned int height) {
 
   VertexBuffer::uploadData(mRenderData, mSelectedSphereVertexBuffer, mSelectedSphereMesh);
 
-  mEllipsoidMesh = mEllipsoidModel.createEllipsoidLineMesh(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.35f, 0.9f, 0.35f), glm::vec3(1.0f, 1.0f, 1.0f));
-  Logger::log(1, "%s: Ellipsoid line mesh storage initialized\n", __FUNCTION__);
+  mCapsuleMesh = mCapsuleModel.createCapsuleLineMesh(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec2(0.35f, 0.9f), glm::ivec2(12, 24), glm::vec3(1.0f, 1.0f, 1.0f));
+  Logger::log(1, "%s: Capsule line mesh storage initialized\n", __FUNCTION__);
 
-  VertexBuffer::uploadData(mRenderData, mEllipsoidVertexBuffer, mEllipsoidMesh);
+  VertexBuffer::uploadData(mRenderData, mCapsuleVertexBuffer, mCapsuleMesh);
 
   mSkyboxModel.init();
   VkSkyboxMesh skyboxMesh = mSkyboxModel.getVertexData();
@@ -389,6 +392,9 @@ bool VkRenderer::loadConfigFile(std::string configFileName) {
     return false;
   }
 
+  levelHierarchy.resetLevelHierarchy();
+  gameObjectHierarchy.resetGameObjectHierarchy();
+
   std::string yamlFileVersion = parser.getFileVersion();
   if (yamlFileVersion.empty()) {
     Logger::log(1, "%s error: could not check file version of YAML config file '%s'\n", __FUNCTION__, parser.getFileName().c_str());
@@ -399,13 +405,14 @@ bool VkRenderer::loadConfigFile(std::string configFileName) {
   removeAllModelsAndInstances();
 
   /* reset octree display */
-  inspectorWindow.resetPositionWindowOctreeView();
+  mUserInterface.resetPositionWindowOctreeView();
 
   /* load level data */
   std::vector<LevelSettings> savedLevelSettings = parser.getLevelConfigs();
   if (savedLevelSettings.empty()) {
     Logger::log(1, "%s warning: no level in file '%s', skipping\n", __FUNCTION__, parser.getFileName().c_str());
   } else {
+       
     for (auto& levelSetting : savedLevelSettings) {
       /* skip level data generation here, will be done after all levels are loaded */
       if (!addLevel(levelSetting.lsLevelFilenamePath, false)) {
@@ -418,6 +425,11 @@ bool VkRenderer::loadConfigFile(std::string configFileName) {
       }
 
       level->setLevelSettings(levelSetting);
+
+      Level levelObject;
+      levelObject.level = level;
+      levelObject.fileType = FileType::LEVEL;
+      levelHierarchy.addLevel(levelObject);
     }
 
     /* restore level settings before generating the level data  */
@@ -443,8 +455,6 @@ bool VkRenderer::loadConfigFile(std::string configFileName) {
     Logger::log(1, "%s error: no model files in file '%s'\n", __FUNCTION__, parser.getFileName().c_str());
     return false;
   }
-
-  hierarchyWindow.gameObjects.clear();
 
   for (auto& modSetting : savedModelSettings) {
     if (!addModel(modSetting.msModelFilenamePath, false, false)) {
@@ -529,7 +539,7 @@ bool VkRenderer::loadConfigFile(std::string configFileName) {
     gameObject.name = instSettings.isModelFile;
     gameObject.instance = newInstance;
     gameObject.fileType = FileType::MODEL;
-    hierarchyWindow.addGameObject(gameObject);
+    gameObjectHierarchy.addGameObject(gameObject);
   }
 
   assignInstanceIndices();
@@ -645,9 +655,10 @@ bool VkRenderer::saveConfigFile(std::string configFileName) {
 }
 
 void VkRenderer::createEmptyConfig() {
-  hierarchyWindow.gameObjects.clear();
+  gameObjectHierarchy.resetGameObjectHierarchy();
+  levelHierarchy.resetLevelHierarchy();
   removeAllModelsAndInstances();
-  inspectorWindow.resetPositionWindowOctreeView();
+  mUserInterface.resetPositionWindowOctreeView();
   loadDefaultFreeCam();
 }
 
@@ -2812,8 +2823,8 @@ bool VkRenderer::createVertexBuffers() {
       return false;
   }
 
-  if (!VertexBuffer::init(mRenderData, mEllipsoidVertexBuffer, 1024)) {
-      Logger::log(1, "%s error: could not create ellipsoid vertex buffer\n", __FUNCTION__);
+  if (!VertexBuffer::init(mRenderData, mCapsuleVertexBuffer, 1024)) {
+      Logger::log(1, "%s error: could not create capsule vertex buffer\n", __FUNCTION__);
       return false;
   }
 
@@ -4329,7 +4340,7 @@ void VkRenderer::handleKeyEvents(int key, int scancode, int action, int mods) {
 
         rebindContext.targetKey = nullptr;
         rebindContext.awaitingKey = false;
-        return; // diese Taste nicht zusätzlich als normale Aktion behandeln
+        return; 
     }
     //----------------------------------------------------
 
@@ -4357,6 +4368,12 @@ void VkRenderer::handleKeyEvents(int key, int scancode, int action, int mods) {
   if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().appModeEdit) == GLFW_PRESS) {
     setAppMode(appMode::edit);
   }
+  if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().appModePlay) == GLFW_PRESS) {
+      setAppMode(appMode::play);
+  }
+  if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().appModeView) == GLFW_PRESS) {
+      setAppMode(appMode::view);
+  }
 
   /* toggle between full-screen and window mode by pressing F11 */
   if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().toggleFullscreen) == GLFW_PRESS) {
@@ -4366,6 +4383,13 @@ void VkRenderer::handleKeyEvents(int key, int scancode, int action, int mods) {
   /* use F1 to show help text */
   if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().showControlsHelpRequest) == GLFW_PRESS) {
     mRenderData.rdShowControlsHelpRequest = true;
+  }
+
+  if (mRenderData.rdApplicationMode == appMode::play) {
+      mUserInterface.mHideEditor = true;
+  }
+  else {
+      mUserInterface.mHideEditor = false;
   }
 
   if (mRenderData.rdApplicationMode == appMode::edit) {
@@ -4878,11 +4902,14 @@ void VkRenderer::handleMovementKeys(float deltaTime) {
           }
       }
       
-      if ((glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().speedUpMovement_1) == GLFW_PRESS) ||
-          (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().speedUpMovement_2) == GLFW_PRESS)) {
-          /* only run forward in double speed */
-          state = moveState::run;
-      }
+      const auto& bindings = gControls.getKeyBindings();
+
+      const bool sprintPressed =
+          glfwGetKey(mRenderData.rdWindow, bindings.speedUpMovement_1) == GLFW_PRESS ||
+          glfwGetKey(mRenderData.rdWindow, bindings.speedUpMovement_2) == GLFW_PRESS;
+
+      const bool moving = forwardInput != 0.0f || rightInput != 0.0f;
+      state = moving ? (sprintPressed ? moveState::run : moveState::walk) : moveState::idle;
 
       if (camSettings.csCamType == cameraType::thirdPerson) {
           glm::vec3 worldMoveDirection =
@@ -4951,7 +4978,7 @@ void VkRenderer::handleMovementKeys(float deltaTime) {
 
       /* run and walk soundsteps */
       if (currentInstance->getAnimState() == animationState::playIdleWalkRun &&
-        mRenderData.rdApplicationMode == appMode::view &&
+        mRenderData.rdApplicationMode == appMode::view || mRenderData.rdApplicationMode == appMode::play &&
         (camSettings.csCamType == cameraType::firstPerson || camSettings.csCamType == cameraType::thirdPerson) &&
         cam->getInstanceToFollow() && currentInstance == cam->getInstanceToFollow()) {
         switch (state) {
@@ -6268,15 +6295,16 @@ bool VkRenderer::createSelectedBoundingSpheres() {
   return true;
 }
 
-void VkRenderer::createEllipsoid(const ModelSettings& modelSettings, const InstanceSettings& instanceSettings)
+void VkRenderer::createCapsule(const ModelSettings& modelSettings, const InstanceSettings& instanceSettings)
 {
     const float scale = std::abs(instanceSettings.isScale);
-    const glm::vec3 center = instanceSettings.isWorldPosition + modelSettings.isWallSlideEllipsoidOffset * scale;
-    const glm::vec3 radii = modelSettings.isWallSlideEllipsoidRadii * scale;
+    const glm::vec3 center = instanceSettings.isWorldPosition + modelSettings.mCapsuleOffset * scale;
+    const glm::vec2 dimensions = modelSettings.mCapsuleDimensions * scale;
+    const glm::ivec2 segments = modelSettings.mCapsuleSegments * scale;
 
-    mEllipsoidMesh = mEllipsoidModel.createEllipsoidLineMesh(center, radii, glm::vec3(1.0f));
+    mCapsuleMesh = mCapsuleModel.createCapsuleLineMesh(center, dimensions, segments, glm::vec3(1.0f));
 
-    VertexBuffer::uploadData(mRenderData, mEllipsoidVertexBuffer, mEllipsoidMesh);
+    VertexBuffer::uploadData(mRenderData, mCapsuleVertexBuffer, mCapsuleMesh);
 }
 
 bool VkRenderer::createCollidingBoundingSpheres() {
@@ -6781,14 +6809,67 @@ bool VkRenderer::draw(float deltaTime) {
 
           /* gravity and ground collisions */
           mLevelCollisionTimer.start();
-
+          
+          /* TEST */
           /* extend the AABB a bit below the feet to allow a better ground collision handling */
+          /*
           glm::vec3 instBoxPos = position - mRenderData.rdLevelCollisionAABBExtension;
           glm::vec3 instBoxSize = size + mRenderData.rdLevelCollisionAABBExtension;
           BoundingBox3D instanceBox{instBoxPos, instBoxSize};
 
           std::vector<MeshTriangle> collidingTriangles = mTriangleOctree->query(instanceBox);
           instances.at(i)->setCollidingTriangles(collidingTriangles);
+          //----------------------------------------------------------- */
+
+          auto instance = instances.at(i);
+
+          const int selectedIndex = mModelInstCamData.micSelectedInstance;
+          const auto& allInstances = mModelInstCamData.micAssimpInstances;
+
+          const bool selectedIndexValid =
+              selectedIndex > 0 &&
+              static_cast<std::size_t>(selectedIndex) < allInstances.size() &&
+              allInstances[selectedIndex] != nullptr;
+
+          const bool isSelectedInstance =
+              selectedIndexValid && instance == allInstances[selectedIndex];
+
+          std::vector<MeshTriangle> collidingTriangles;
+
+          if (isSelectedInstance) {
+              /* Für die ausgewählte Instanz: Capsule-Hülle abfragen. */
+              const float colliderScale = std::abs(instSettings.isScale);
+              const ModelSettings collisionModelSettings = model->getModelSettings();
+
+              const glm::vec2 radii =
+                  collisionModelSettings.mCapsuleDimensions * colliderScale;
+              const glm::vec3 offset =
+                  collisionModelSettings.mCapsuleOffset * colliderScale;
+              const glm::vec3 center = instSettings.isWorldPosition + offset;
+
+              const glm::vec3 queryMin =
+                  center - glm::vec3(radii.x, radii.y, radii.x) - mRenderData.rdLevelCollisionAABBExtension;
+              const glm::vec3 queryMax = center + glm::vec3(radii.x, radii.y, radii.x);
+
+              const BoundingBox3D queryBox{
+                  queryMin,
+                  queryMax - queryMin
+              };
+
+              collidingTriangles = mTriangleOctree->query(queryBox);
+          }
+          else {
+              /* Für alle anderen Instanzen: bisherige AABB-Suche. */
+              const glm::vec3 queryMin =
+                  position - mRenderData.rdLevelCollisionAABBExtension;
+              const glm::vec3 querySize =
+                  size + mRenderData.rdLevelCollisionAABBExtension;
+
+              const BoundingBox3D queryBox{ queryMin, querySize };
+              collidingTriangles = mTriangleOctree->query(queryBox);
+          }
+
+          instance->setCollidingTriangles(collidingTriangles);
 
           /* set state to "instance on ground" if gravity is disabled */
           bool instanceOnGround = true;
@@ -6824,40 +6905,25 @@ bool VkRenderer::draw(float deltaTime) {
           //instances.at(i)->updateInstanceSpeed(deltaTime);
           //instances.at(i)->updateInstancePosition(deltaTime);
           
-          auto instance = instances.at(i);
+          /* Geschwindigkeit aktualisieren, bevor die geplante Bewegung berechnet wird. */
+          instance->updateInstanceSpeed(deltaTime);
 
-          /* Geschwindigkeit zuerst aktualisieren */
-          instances.at(i)->updateInstanceSpeed(deltaTime);
- 
-          const int selectedIndex = mModelInstCamData.micSelectedInstance;
-          const auto& allInstances = mModelInstCamData.micAssimpInstances;
+          if (isSelectedInstance) {
+              /* Nach Bodenprüfung und Gravitation die aktuelle Position verwenden. */
+              const InstanceSettings currentSettings = instance->getInstanceSettings();
+              const ModelSettings collisionModelSettings = model->getModelSettings();
 
-          const bool selectedIndexValid =
-              selectedIndex > 0 &&
-              static_cast<std::size_t>(selectedIndex) < allInstances.size() &&
-              allInstances[selectedIndex] != nullptr;
+              const float scale = std::abs(currentSettings.isScale);
+              const glm::vec2 dimensions = collisionModelSettings.mCapsuleDimensions * scale;
+              const glm::vec3 offset = collisionModelSettings.mCapsuleOffset * scale;
 
-          if (selectedIndexValid && instance == allInstances[selectedIndex]) {
-              const ModelSettings modSettings = mModelInstCamData.micModelList.at(mModelInstCamData.micSelectedModel)->getModelSettings();
-              const InstanceSettings instSettings = mModelInstCamData.micAssimpInstances.at(mModelInstCamData.micSelectedInstance)->getInstanceSettings();
+              const glm::vec3 startCenter = currentSettings.isWorldPosition + offset;
 
-              /* Geplante Verschiebung für diesen Frame */
-              const glm::vec3 requestedDelta =
-                  instance->getRequestedMovementDelta(deltaTime);
+              const glm::vec3 requestedDelta = instance->getRequestedMovementDelta(deltaTime);
 
-              /* Feste Ellipsoidform statt animierter AABB */
-              const float scale = std::abs(instSettings.isScale);
-              const glm::vec3 radii =
-                  modSettings.isWallSlideEllipsoidRadii * scale;
-              const glm::vec3 offset =
-                  modSettings.isWallSlideEllipsoidOffset * scale;
-
-              /* isWorldPosition ist der Fußpunkt des Charakters */
-              const glm::vec3 startCenter = instSettings.isWorldPosition + offset;
-
-              /* Broad-Phase-Suchbox über den gesamten Bewegungsweg */
-              const glm::vec3 startMin = startCenter - radii;
-              const glm::vec3 startMax = startCenter + radii;
+              /* AABB-Hülle der Capsule über den gesamten Bewegungsweg. */
+              const glm::vec3 startMin = startCenter - glm::vec3(dimensions.x, dimensions.y, dimensions.x);
+              const glm::vec3 startMax = startCenter + glm::vec3(dimensions.x, dimensions.y, dimensions.x);
               const glm::vec3 endMin = startMin + requestedDelta;
               const glm::vec3 endMax = startMax + requestedDelta;
               const glm::vec3 padding(0.01f);
@@ -6865,23 +6931,31 @@ bool VkRenderer::draw(float deltaTime) {
               const glm::vec3 sweptMin = glm::min(startMin, endMin) - padding;
               const glm::vec3 sweptMax = glm::max(startMax, endMax) + padding;
 
-              const BoundingBox3D sweptBox(sweptMin, sweptMax - sweptMin);
+              const BoundingBox3D sweptBox{
+                  sweptMin,
+                  sweptMax - sweptMin
+              };
 
               const std::vector<MeshTriangle> movementTriangles = mTriangleOctree->query(sweptBox);
 
-              /* Bewegung gegen die Leveldreiecke auflösen */
-              const glm::vec3 resolvedCenter = WallSlide::resolveEllipsoidSlide(startCenter, requestedDelta, radii, movementTriangles);
+              /* Für Solver und Debug-Draw dieselben Dreieckskandidaten verwenden. */
+              instance->setCollidingTriangles(movementTriangles);
+
+              const glm::vec3 resolvedCenter = WallSlide::resolveCapsuleSlide(
+                      startCenter,
+                      requestedDelta,
+                      dimensions,
+                      movementTriangles);
 
               const glm::vec3 correctedDelta = resolvedCenter - startCenter;
 
-              /* Setzt die Position und aktualisiert die Root-Matrix. */
               instance->applyInstanceMovementDelta(correctedDelta);
           }
           else {
-              instances.at(i)->updateInstancePosition(deltaTime);
+              instance->updateInstancePosition(deltaTime);
           }
-
-          //--------------------------------------------------------
+          //---------------------------------------------------------
+          /* Weltmatrix für jede Instanz aktualisieren. */
           mWorldPosMatrices.at(instanceToStore + i) = instance->getWorldTransformMatrix();
 
           /* path update */
@@ -7847,7 +7921,8 @@ bool VkRenderer::draw(float deltaTime) {
 
   /* Coordinate arrows */
   if (mRenderData.rdApplicationMode == appMode::edit) {
-    if (mModelInstCamData.micSelectedInstance > 0) {
+    //if (mModelInstCamData.micSelectedInstance > 0) {
+    if (gameObjectHierarchy.selectedIndex != -1) {
       InstanceSettings instSettings = mModelInstCamData.micAssimpInstances.at(mModelInstCamData.micSelectedInstance)->getInstanceSettings();
 
       /* draw coordiante arrows at origin of selected instance */
@@ -7953,7 +8028,7 @@ bool VkRenderer::draw(float deltaTime) {
       break;
   }
 
-  if (mRenderData.rdDrawBoundingEllipsoid == collisionDebugDraw::ellipsoid) {
+  if (mRenderData.rdDrawBoundingCapsules == collisionDebugDraw::capsule) {
       const int index = mModelInstCamData.micSelectedInstance;
       const auto& instances = mModelInstCamData.micAssimpInstances;
 
@@ -7961,7 +8036,7 @@ bool VkRenderer::draw(float deltaTime) {
           const auto instanceSettings = instances[index]->getInstanceSettings();
           const auto modelSettings = mModelInstCamData.micModelList.at(mModelInstCamData.micSelectedModel)->getModelSettings();
 
-          createEllipsoid(modelSettings, instanceSettings);
+          createCapsule(modelSettings, instanceSettings);
       }
 
       // Dieselbe Pipeline und Descriptor-Sets wie beim mLineMesh-Zeichnen binden.
@@ -7971,8 +8046,8 @@ bool VkRenderer::draw(float deltaTime) {
           mRenderData.rdLinePipelineLayout, 0, 1, &mRenderData.rdLineDescriptorSet, 0, nullptr);
 
       VkDeviceSize vertexOffset = 0;
-      vkCmdBindVertexBuffers(mRenderData.rdLineCommandBuffer, 0, 1, &mEllipsoidVertexBuffer.buffer, &vertexOffset);
-      vkCmdDraw(mRenderData.rdLineCommandBuffer, static_cast<uint32_t>(mEllipsoidMesh.vertices.size()), 1, 0, 0);
+      vkCmdBindVertexBuffers(mRenderData.rdLineCommandBuffer, 0, 1, &mCapsuleVertexBuffer.buffer, &vertexOffset);
+      vkCmdDraw(mRenderData.rdLineCommandBuffer, static_cast<uint32_t>(mCapsuleMesh.vertices.size()), 1, 0, 0);
   }
 
   /* draw colliding spheres */
@@ -8194,15 +8269,15 @@ bool VkRenderer::draw(float deltaTime) {
       float selectedInstanceId = SelectionFramebuffer::getPixelValueFromPos(mRenderData, mMouseXPos, mMouseYPos);
       if (selectedInstanceId >= 0.0f) {
           mModelInstCamData.micSelectedInstance = static_cast<int>(selectedInstanceId);
-          for (int i = 0; i < hierarchyWindow.gameObjects.size(); i++) {
-              if (mModelInstCamData.micAssimpInstances.at(mModelInstCamData.micSelectedInstance)->id == hierarchyWindow.gameObjects[i].id) {
-                  hierarchyWindow.selectedIndex = i;
+          for (int i = 0; i < gameObjectHierarchy.gameObjects.size(); i++) {
+              if (mModelInstCamData.micAssimpInstances.at(mModelInstCamData.micSelectedInstance)->id == gameObjectHierarchy.gameObjects[i].id) {
+                  gameObjectHierarchy.selectedIndex = i;
                   break;
               }
           }
       }
       else {
-          hierarchyWindow.selectedIndex = -1;
+          gameObjectHierarchy.selectedIndex = -1;
       }
       mModelInstCamData.micSettingsContainer->applySelectInstance(mModelInstCamData.micSelectedInstance, mSavedSelectedInstanceId);
       mMousePick = false;
@@ -8270,7 +8345,7 @@ void VkRenderer::cleanup() {
   VertexBuffer::cleanup(mRenderData, mLineVertexBuffer);
   VertexBuffer::cleanup(mRenderData, mSphereVertexBuffer);
   VertexBuffer::cleanup(mRenderData, mSelectedSphereVertexBuffer);
-  VertexBuffer::cleanup(mRenderData, mEllipsoidVertexBuffer);
+  VertexBuffer::cleanup(mRenderData, mCapsuleVertexBuffer);
   VertexBuffer::cleanup(mRenderData, mLevelAABBVertexBuffer);
   VertexBuffer::cleanup(mRenderData, mLevelOctreeVertexBuffer);
   VertexBuffer::cleanup(mRenderData, mLevelWireframeVertexBuffer);

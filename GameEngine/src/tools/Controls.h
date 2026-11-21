@@ -36,6 +36,8 @@ struct InputState {
 
     bool applicationMode;
     bool appModeEdit;
+    bool appModePlay;
+    bool appModeView;
     bool toggleFullscreen;
     bool showControlsHelpRequest;
     bool instanceEditModeMove;
@@ -83,6 +85,8 @@ struct KeyBindings {
 
     int applicationMode = GLFW_KEY_F10;
     int appModeEdit = GLFW_KEY_ESCAPE;
+    int appModePlay = GLFW_KEY_F8;
+    int appModeView = GLFW_KEY_F9;
     int toggleFullscreen = GLFW_KEY_F11;
     int showControlsHelpRequest = GLFW_KEY_F1;
     int instanceEditModeMove = GLFW_KEY_1;

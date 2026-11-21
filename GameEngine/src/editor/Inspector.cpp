@@ -76,7 +76,7 @@ void InspectorWindow::createFrame() {
     case FileType::MATERIAL:
         break;
     case FileType::MODEL:
-        if (hierarchyWindow.selectedIndex != -1) {
+        if (gameObjectHierarchy.selectedIndex != -1) {
             return createFrameModel();
         }
     case FileType::SCRIPT:
@@ -168,7 +168,7 @@ void InspectorWindow::createFrameModel() {
         ImGui::Text("Hightlight:       ");
         ImGui::SameLine();
         //ImGui::Checkbox("##HighlightInstance", &renderData->rdHighlightSelectedInstance);
-        ImGui::Checkbox("##HighlightInstance", &hierarchyWindow.isHighlighting);
+        ImGui::Checkbox("##HighlightInstance", &gameObjectHierarchy.isHighlighting);
 
         if (renderData->rdFrameTime > 0.0) {
             mNewFps = 1.0f / renderData->rdFrameTime * 1000.f;
@@ -1213,8 +1213,8 @@ void InspectorWindow::createFrameModel() {
             if (ImGui::Button("Go!##Create")) {
                 std::shared_ptr<AssimpModel> currentModel = modInstCamData->micModelList[modInstCamData->micSelectedModel];
                 //modInstCamData->micInstanceAddManyCallbackFunction(currentModel, mManyInstanceCreateNum);
-                if (hierarchyWindow.selectedIndex != -1) {
-                    hierarchyWindow.cloneGameObject(hierarchyWindow.gameObjects[hierarchyWindow.selectedIndex].id, mManyInstanceCreateNum);
+                if (gameObjectHierarchy.selectedIndex != -1) {
+                    gameObjectHierarchy.cloneGameObject(gameObjectHierarchy.gameObjects[gameObjectHierarchy.selectedIndex].id, mManyInstanceCreateNum);
                 }
             }
 
@@ -1299,214 +1299,6 @@ void InspectorWindow::createFrameModel() {
                 std::shared_ptr<AssimpModel> currentModel = modInstCamData->micModelList[modInstCamData->micSelectedModel];
                 currentModel->setAsNavigationTarget(isNavTarget);
             }
-        }
-
-        if (ImGui::CollapsingHeader("Levels")) {
-            /* state is changed during model deletion, so save it first */
-            bool levelListEmtpy = modInstCamData->micLevels.size() == 1;
-            bool nullLevelSelected = modInstCamData->micSelectedLevel == 0;
-            std::string selectedLevelName = "None";
-
-            LevelSettings settings;
-            if (!nullLevelSelected) {
-                if (mCurrentLevel != modInstCamData->micLevels.at(modInstCamData->micSelectedLevel)) {
-                    mCurrentLevel = modInstCamData->micLevels.at(modInstCamData->micSelectedLevel);
-                }
-                settings = mCurrentLevel->getLevelSettings();
-                selectedLevelName = mCurrentLevel->getLevelFileName().c_str();
-            }
-
-            ImGui::BeginDisabled(levelListEmtpy);
-
-            /* map with loaded levels */
-            ImGui::AlignTextToFramePadding();
-            ImGui::Text("Levels:            ");
-            ImGui::SameLine();
-            ImGui::PushItemWidth(200.0f);
-            if (ImGui::BeginCombo("##LevelCombo",
-                selectedLevelName.c_str())) {
-                for (int i = 1; i < modInstCamData->micLevels.size(); ++i) {
-                    const bool isSelected = (modInstCamData->micSelectedLevel == i);
-                    if (ImGui::Selectable(modInstCamData->micLevels.at(i)->getLevelFileName().c_str(), isSelected)) {
-                        modInstCamData->micSelectedLevel = i;
-                        settings = modInstCamData->micLevels.at(modInstCamData->micSelectedLevel)->getLevelSettings();
-                        selectedLevelName = modInstCamData->micLevels.at(modInstCamData->micSelectedLevel)->getLevelFileName();
-                    }
-
-                    if (isSelected) {
-                        ImGui::SetItemDefaultFocus();
-                    }
-                }
-                ImGui::EndCombo();
-            }
-            ImGui::PopItemWidth();
-
-            ImGui::SameLine();
-            if (ImGui::Button("Delete Level")) {
-                ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-                ImGui::OpenPopup("Delete Level?");
-            }
-
-            if (ImGui::BeginPopupModal("Delete Level?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-                ImGui::Text("Delete Level '%s'?", modInstCamData->micLevels.at(modInstCamData->micSelectedLevel)->getLevelFileName().c_str());
-
-                /* cheating a bit to get buttons more to the center */
-                ImGui::Indent();
-                ImGui::Indent();
-                if (ImGui::Button("OK") || ImGui::IsKeyPressed(ImGui::GetKeyIndex(ImGuiKey_Enter))) {
-                    modInstCamData->micLevelDeleteCallbackFunction(selectedLevelName);
-                    settings = modInstCamData->micLevels.at(modInstCamData->micSelectedLevel)->getLevelSettings();
-                    ImGui::CloseCurrentPopup();
-                }
-                ImGui::SameLine();
-                if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGui::GetKeyIndex(ImGuiKey_Escape))) {
-                    ImGui::CloseCurrentPopup();
-                }
-                ImGui::EndPopup();
-            }
-
-            /* level settings, like instance */
-            bool recreateLevelData = false;
-            ImGui::AlignTextToFramePadding();
-            ImGui::Text("Swap Y/Z axes:     ");
-            ImGui::SameLine();
-            if (ImGui::Checkbox("##LevelAxisSwap", &settings.lsSwapYZAxis)) {
-                recreateLevelData = true;
-            }
-
-            ImGui::AlignTextToFramePadding();
-            ImGui::Text("Pos (X/Y/Z):       ");
-            ImGui::SameLine();
-            ImGui::SliderFloat3("##LevelPos", glm::value_ptr(settings.lsWorldPosition),
-                -150.0f, 150.0f, "%.3f", flags);
-            if (ImGui::IsItemDeactivatedAfterEdit() || ImGui::IsItemActive()) {
-                recreateLevelData = true;
-            }
-
-            ImGui::AlignTextToFramePadding();
-            ImGui::Text("Rotation (X/Y/Z):  ");
-            ImGui::SameLine();
-            ImGui::SliderFloat3("##LevelRot", glm::value_ptr(settings.lsWorldRotation),
-                -180.0f, 180.0f, "%.3f", flags);
-            if (ImGui::IsItemDeactivatedAfterEdit() || ImGui::IsItemActive()) {
-                recreateLevelData = true;
-            }
-
-            ImGui::AlignTextToFramePadding();
-            ImGui::Text("Scale:             ");
-            ImGui::SameLine();
-            ImGui::SliderFloat("##LevelScale", &settings.lsScale,
-                0.001f, 10.0f, "%.4f", flags);
-            if (ImGui::IsItemDeactivatedAfterEdit() || ImGui::IsItemActive()) {
-                recreateLevelData = true;
-            }
-
-            ImGui::Text("                   ");
-            ImGui::SameLine();
-            if (ImGui::Button("Reset Values to Zero##Level")) {
-                LevelSettings defaultSettings{};
-                std::string levelFileName = settings.lsLevelFilename;
-                std::string levelFileNamePath = settings.lsLevelFilenamePath;
-
-                settings = defaultSettings;
-                settings.lsLevelFilename = levelFileName;
-                settings.lsLevelFilenamePath = levelFileNamePath;
-
-                recreateLevelData = true;
-            }
-
-            ImGui::AlignTextToFramePadding();
-            ImGui::Text("Colliding Tris:    %10i", renderData->rdNumberOfCollidingTriangles);
-            ImGui::AlignTextToFramePadding();
-            ImGui::Text("Ground Tris:       %10i", renderData->rdNumberOfCollidingGroundTriangles);
-
-            ImGui::AlignTextToFramePadding();
-            ImGui::Text("Max Ground Slope:  ");
-            ImGui::SameLine();
-            ImGui::SliderFloat("##MaxSlope", &renderData->rdMaxLevelGroundSlopeAngle,
-                0.0f, 45.0f, "%.2f", flags);
-            if (ImGui::IsItemDeactivatedAfterEdit() || ImGui::IsItemActive()) {
-                recreateLevelData = true;
-            }
-
-            ImGui::AlignTextToFramePadding();
-            ImGui::Text("Max Stair Height:  ");
-            ImGui::SameLine();
-            ImGui::SliderFloat("##MaxStairHeight", &renderData->rdMaxStairstepHeight,
-                0.1f, 3.0f, "%.2f", flags);
-            if (ImGui::IsItemDeactivatedAfterEdit() || ImGui::IsItemActive()) {
-                recreateLevelData = true;
-            }
-
-            ImGui::AlignTextToFramePadding();
-            ImGui::Text("Simple Gravity:    ");
-            ImGui::SameLine();
-            ImGui::Checkbox("##EnableGravity", &renderData->rdEnableSimpleGravity);
-
-            ImGui::AlignTextToFramePadding();
-            ImGui::Text("Draw AABB:         ");
-            ImGui::SameLine();
-            ImGui::Checkbox("##DrawLevelAABB", &renderData->rdDrawLevelAABB);
-
-            ImGui::AlignTextToFramePadding();
-            ImGui::Text("Draw Wireframe:    ");
-            ImGui::SameLine();
-            ImGui::Checkbox("##DrawLevelWireframe", &renderData->rdDrawLevelWireframe);
-
-            ImGui::AlignTextToFramePadding();
-            ImGui::Text("Draw Wire Map:     ");
-            ImGui::SameLine();
-            ImGui::Checkbox("##DrawLevelWireframeMiniMap", &renderData->rdDrawLevelWireframeMiniMap);
-
-            ImGui::AlignTextToFramePadding();
-            ImGui::Text("Draw Octree:       ");
-            ImGui::SameLine();
-            ImGui::Checkbox("##DrawLevelOctree", &renderData->rdDrawLevelOctree);
-
-            ImGui::AlignTextToFramePadding();
-            ImGui::Text("Octree Max Depth:  ");
-            ImGui::SameLine();
-            ImGui::SliderInt("##LevelOctreeMaxDepth", &renderData->rdLevelOctreeMaxDepth, 1, 10, "%d", flags);
-            if (ImGui::IsItemDeactivatedAfterEdit() || ImGui::IsItemActive()) {
-                recreateLevelData = true;
-            }
-
-            ImGui::AlignTextToFramePadding();
-            ImGui::Text("Octree Threshold:  ");
-            ImGui::SameLine();
-            ImGui::SliderInt("##LevelOctreeThreshold", &renderData->rdLevelOctreeThreshold, 1, 20, "%d", flags);
-            if (ImGui::IsItemDeactivatedAfterEdit() || ImGui::IsItemActive()) {
-                recreateLevelData = true;
-            }
-
-            ImGui::AlignTextToFramePadding();
-            ImGui::Text("Draw Ground Tris:  ");
-            ImGui::SameLine();
-            ImGui::Checkbox("##DrawGroundTriangles", &renderData->rdDrawGroundTriangles);
-
-            ImGui::AlignTextToFramePadding();
-            ImGui::Text("Draw Collisions:   ");
-            ImGui::SameLine();
-            ImGui::Checkbox("##DrawLevelCollidingTriangles", &renderData->rdDrawLevelCollisionTriangles);
-
-            ImGui::AlignTextToFramePadding();
-            ImGui::Text("Draw Neighbor Tris:");
-            ImGui::SameLine();
-            ImGui::Checkbox("##DrawGroundNeihgbors", &renderData->rdDrawNeighborTriangles);
-
-            ImGui::AlignTextToFramePadding();
-            ImGui::Text("Draw Instance Path:");
-            ImGui::SameLine();
-            ImGui::Checkbox("##DrawInstancePaths", &renderData->rdDrawInstancePaths);
-
-            if (!nullLevelSelected) {
-                modInstCamData->micLevels.at(modInstCamData->micSelectedLevel)->setLevelSettings(settings);
-                if (recreateLevelData) {
-                    modInstCamData->micLevelGenerateLevelDataCallbackFunction();
-                }
-            }
-
-            ImGui::EndDisabled();
         }
 
         if (ImGui::CollapsingHeader("Model Idle/Walk/Run Blendings")) {
@@ -2324,30 +2116,35 @@ void InspectorWindow::createFrameModel() {
             ImGui::EndDisabled();
         }
 
-        if (ImGui::CollapsingHeader("Model Wall-Slide-Ellipsoid")) {
-            renderData->rdDrawBoundingEllipsoid = collisionDebugDraw::ellipsoid;
+        if (ImGui::CollapsingHeader("Model Capsule")) {
+            renderData->rdDrawBoundingCapsules = collisionDebugDraw::capsule;
             auto model = modInstCamData->micModelList.at(modInstCamData->micSelectedModel);
 
-            glm::vec3 radii = model->getWallSlideEllipsoidRadii();
-            glm::vec3 offset = model->getWallSlideEllipsoidOffset();
+            glm::vec2 radii = model->getCapsuleDimensions();
+            glm::vec3 offset = model->getCapsuleOffset();
+            glm::ivec2 segments = model->getCapsuleSegments();
 
             bool changed = false;
 
             ImGui::Text("Radii");
-            changed |= InputFloatWithArrows("Radius X", &radii.x, 0.5f);
-            changed |= InputFloatWithArrows("Radius Y", &radii.y, 0.5f);
-            changed |= InputFloatWithArrows("Radius Z", &radii.z, 0.5f);
+            changed |= InputFloatWithArrows("Radius", &radii.x, 0.5f);
+            changed |= InputFloatWithArrows("CylinderHeight", &radii.y, 0.5f);
 
             ImGui::Text("Center-Offset");
             changed |= InputFloatWithArrows("Offset X", &offset.x, 0.5f);
             changed |= InputFloatWithArrows("Offset Y", &offset.y, 0.5f);
             changed |= InputFloatWithArrows("Offset Z", &offset.z, 0.5f);
 
-            radii = glm::max(radii, glm::vec3(0.01f));
+            ImGui::Text("Segments");
+            changed |= InputIntWithArrows("HemisphereSegment", &segments.x, 1);
+            changed |= InputIntWithArrows("LongitudeSegment", &segments.y, 1);
+
+            radii = glm::max(radii, glm::vec2(0.01f));
 
             if (changed) {
-                model->setWallSlideEllipsoidRadii(radii);
-                model->setWallSlideEllipsoidOffset(offset);
+                model->setCapsuleDimensions(radii);
+                model->setCapsuleOffset(offset);
+                model->setCapsuleSegments(segments);
             }
         }
 
@@ -2536,8 +2333,8 @@ void InspectorWindow::createFrameModel() {
             ImGui::SameLine();
             ImGui::PushButtonRepeat(true);
             if (ImGui::ArrowButton("##Left", ImGuiDir_Left) &&
-                hierarchyWindow.selectedIndex > 0) {
-                hierarchyWindow.selectedIndex--;
+                gameObjectHierarchy.selectedIndex > 0) {
+                gameObjectHierarchy.selectedIndex--;
             }
 
             ImGui::BeginDisabled(modelListEmtpy || nullInstanceSelected);
@@ -2556,8 +2353,8 @@ void InspectorWindow::createFrameModel() {
 
             ImGui::SameLine();
             if (ImGui::ArrowButton("##Right", ImGuiDir_Right) &&
-                hierarchyWindow.selectedIndex < hierarchyWindow.gameObjects.size() - 1) {
-                hierarchyWindow.selectedIndex++;
+                gameObjectHierarchy.selectedIndex < gameObjectHierarchy.gameObjects.size() - 1) {
+                gameObjectHierarchy.selectedIndex++;
             }
             ImGui::PopButtonRepeat();
 
@@ -3055,15 +2852,6 @@ void InspectorWindow::createFrameModel() {
 
     ImGui::End();
 }
-
-
-
-void InspectorWindow::resetPositionWindowOctreeView() {
-    mOctreeZoomFactor = 0.5f;
-    mOctreeRotation = glm::vec3(-65.0f, 55.0f, 0.0f);
-    mOctreeTranslation = glm::vec3(0.0f);
-}
-
 
 int InspectorWindow::nameInputFilter(ImGuiInputTextCallbackData* data) {
     ImWchar c = data->EventChar;

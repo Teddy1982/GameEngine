@@ -5,6 +5,7 @@ enum FileType {
 	TEXTURE,
 	MATERIAL,
 	MODEL,
+	LEVEL,
 	SCRIPT,
 	AUDIO
 };

@@ -61,12 +61,15 @@
     <Filter Include="Headerdateien\gameobject">
       <UniqueIdentifier>{9b44c3b2-bb08-4191-aba7-ab8092d41c4d}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Headerdateien\level">
+      <UniqueIdentifier>{bee15879-26fa-434a-9eb5-6a2e1cc53ba6}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\editor\Enums.h">
       <Filter>Headerdateien\editor</Filter>
     </ClInclude>
-    <ClInclude Include="src\editor\Hierarchy.h">
+    <ClInclude Include="src\editor\GameObjectHierarchy.h">
       <Filter>Headerdateien\editor</Filter>
     </ClInclude>
     <ClInclude Include="src\editor\Inspector.h">
@@ -318,8 +321,14 @@
     <ClInclude Include="src\tools\WallSlideSolver.h">
       <Filter>Headerdateien\tools</Filter>
     </ClInclude>
-    <ClInclude Include="src\model\EllipsoidModel.h">
+    <ClInclude Include="src\model\CapsuleModel.h">
       <Filter>Headerdateien\model</Filter>
+    </ClInclude>
+    <ClInclude Include="src\level\Level.h">
+      <Filter>Headerdateien\level</Filter>
+    </ClInclude>
+    <ClInclude Include="src\editor\LevelHierarchy.h">
+      <Filter>Headerdateien\editor</Filter>
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
@@ -356,7 +365,7 @@
     <ClCompile Include="VkBootstrap.cpp">
       <Filter>Quelldateien</Filter>
     </ClCompile>
-    <ClCompile Include="src\editor\Hierarchy.cpp">
+    <ClCompile Include="src\editor\GameObjectHierarchy.cpp">
       <Filter>Quelldateien\editor</Filter>
     </ClCompile>
     <ClCompile Include="src\editor\Inspector.cpp">
@@ -572,8 +581,11 @@
     <ClCompile Include="src\tools\Controls.cpp">
       <Filter>Quelldateien\tools</Filter>
     </ClCompile>
-    <ClCompile Include="src\model\EllipsoidModel.cpp">
+    <ClCompile Include="src\model\CapsuleModel.cpp">
       <Filter>Quelldateien\model</Filter>
+    </ClCompile>
+    <ClCompile Include="src\editor\LevelHierarchy.cpp">
+      <Filter>Quelldateien\editor</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>

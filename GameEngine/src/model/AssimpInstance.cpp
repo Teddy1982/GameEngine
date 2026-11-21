@@ -610,7 +610,7 @@ void AssimpInstance::setInstanceOnGround(bool value) {
   mInstanceSettings.isInstanceOnGround = value;
 }
 
-void AssimpInstance::setCollidingTriangles(std::vector<MeshTriangle>& collidingTriangles) {
+void AssimpInstance::setCollidingTriangles(const std::vector<MeshTriangle>& collidingTriangles) {
   mInstanceSettings.isCollidingTriangles = collidingTriangles;
 }
 

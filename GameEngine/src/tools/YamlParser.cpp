@@ -11,6 +11,12 @@
 #include "Logger.h"
 
 /* overloads */
+YAML::Emitter& operator<<(YAML::Emitter& out, const glm::vec2& vec) {
+    out << YAML::Flow;
+    out << YAML::BeginSeq << vec.x << vec.y << YAML::EndSeq;
+    return out;
+}
+
 YAML::Emitter& operator<<(YAML::Emitter& out, const glm::vec3& vec) {
   out << YAML::Flow;
   out << YAML::BeginSeq << vec.x << vec.y << vec.z << YAML::EndSeq;
@@ -280,11 +286,13 @@ YAML::Emitter& operator<<(YAML::Emitter& out, const ModelSettings& settings) {
       out << YAML::Key << "aabb-max";
       out << YAML::Value << settings.mManualAabbMax;
   }
-  if (settings.isWallSlideEllipsoidRadii != glm::vec3(0.0f, 0.0f, 0.0f)) {
-      out << YAML::Key << "ellipsoid-radii";
-      out << YAML::Value << settings.isWallSlideEllipsoidRadii;
-      out << YAML::Key << "ellipsoid-offset";
-      out << YAML::Value << settings.isWallSlideEllipsoidOffset;
+  if (settings.mCapsuleDimensions != glm::vec2(0.0f, 0.0f)) {
+      out << YAML::Key << "capsule-dimensions";
+      out << YAML::Value << settings.mCapsuleDimensions;
+      out << YAML::Key << "capsule-offset";
+      out << YAML::Value << settings.mCapsuleOffset;
+      out << YAML::Key << "capsule-segments";
+      out << YAML::Value << settings.mCapsuleSegments;
   }
   return out;
 }

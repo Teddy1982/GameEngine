@@ -1,4 +1,4 @@
-#include "Hierarchy.h"
+#include "GameObjectHierarchy.h"
 #include "imgui.h"
 
 #include <algorithm>
@@ -11,7 +11,7 @@
 #include "User_interface_globals.h"
 #include "../tools/Logger.h"
 
-void HierarchyWindow::addGameObject(GameObject gameObject) {
+void GameObjectHierarchy::addGameObject(GameObject gameObject) {
     static std::uint64_t nextId = 1;
 
     gameObject.instance->id = nextId;
@@ -19,9 +19,7 @@ void HierarchyWindow::addGameObject(GameObject gameObject) {
     gameObjects.push_back(std::move(gameObject));
 }
 
-#include <string>
-
-std::size_t HierarchyWindow::cloneGameObject(
+std::size_t GameObjectHierarchy::cloneGameObject(
     std::uint64_t sourceId,
     std::size_t count
 ) {
@@ -40,7 +38,7 @@ std::size_t HierarchyWindow::cloneGameObject(
     );
 
     if (sourceIt == gameObjects.end() || !sourceIt->instance) {
-        Logger::log(1, "HierarchyWindow: source GameObject not found\n");
+        Logger::log(1, "gameObjectsHierarchy: source GameObject not found\n");
         return 0;
     }
 
@@ -91,7 +89,7 @@ std::size_t HierarchyWindow::cloneGameObject(
     return createdCount;
 }
 
-void HierarchyWindow::createFrame() {
+void GameObjectHierarchy::createFrame() {
     static char renameBuffer[128] = "";
 
     // Auswahl und Umbenennen an stabile IDs binden.
@@ -403,7 +401,8 @@ void HierarchyWindow::createFrame() {
 
         ImGui::EndPopup();
     }
-
+    ImGui::Text("");
+    ImGui::Separator();
     ImGui::EndChild();
     ImGui::End();
 }

@@ -68,7 +68,7 @@ class AssimpInstance {
 
     void applyGravity(float deltaTime);
     void setInstanceOnGround(bool value);
-    void setCollidingTriangles(std::vector<MeshTriangle>& collidingTriangles);
+    void setCollidingTriangles(const std::vector<MeshTriangle>& collidingTriangles);
 
     void setCurrentGroundTriangleIndex(int index);
     int getCurrentGroundTriangleIndex();

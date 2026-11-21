@@ -3,7 +3,8 @@
 
 enum class appMode : uint8_t {
   edit = 0,
-  view
+  view,
+  play
 };
 
 inline appMode operator++ (appMode const& m) {
@@ -103,7 +104,7 @@ enum class collisionChecks : uint8_t {
   none = 0,
   boundingBox,
   boundingSpheres,
-  boundingEllipsoids
+  boundingcapsules
 };
 
 enum class collisionDebugDraw : uint8_t {
@@ -111,7 +112,7 @@ enum class collisionDebugDraw : uint8_t {
   colliding,
   selected,
   editing,
-  ellipsoid,
+  capsule,
   all
 };
 

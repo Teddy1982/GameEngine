@@ -45,6 +45,8 @@ class AssimpLevel {
 
     void cleanup(VkRenderData &renderData);
 
+    uint64_t id;
+
 private:
     void processNode(VkRenderData &renderData, std::shared_ptr<AssimpNode> node, aiNode* aNode, const aiScene* scene, std::string assetDirectory);
     bool createDescriptorSet(VkRenderData &renderData);

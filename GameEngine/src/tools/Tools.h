@@ -22,6 +22,4 @@ class Tools {
     static glm::quat extractGlobalRotation(glm::mat4 nodeMatrix);
 
     static std::vector<std::string> getDirectoryContent(std::string path, std::string extension);
-
-    glm::vec3 pointOnEllipsoid(const glm::vec3& center, const glm::vec3& radii, float latitude, float longitude);
 };

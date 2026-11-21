@@ -75,71 +75,176 @@ namespace WallSlide {
             return a + ab * v + ac * w;
         }
 
-        bool sweepUnitSphereAgainstTriangle(
+        struct ClosestPair {
+            glm::vec3 onAxis{ 0.0f };
+            glm::vec3 onTriangle{ 0.0f };
+            float distanceSquared = 0.0f;
+        };
+
+        inline ClosestPair closestSegmentTriangle(
+            const glm::vec3& axisBottom,
+            const glm::vec3& axisTop,
+            const std::array<glm::vec3, 3>& triangle,
+            const glm::vec3& faceNormal)
+        {
+            const glm::vec3& a = triangle[0];
+            const glm::vec3& b = triangle[1];
+            const glm::vec3& c = triangle[2];
+
+            const glm::vec3 axis = axisTop - axisBottom;
+
+            // Prüfen, ob die Achse durch die Dreiecksfläche läuft.
+            const float planeDelta = glm::dot(axis, faceNormal);
+            if (planeDelta != 0.0f) {
+                const float t = glm::dot(a - axisBottom, faceNormal) / planeDelta;
+
+                if (t >= 0.0f && t <= 1.0f) {
+                    const glm::vec3 point = axisBottom + t * axis;
+                    const glm::vec3 closest = closestPointOnTriangle(point, a, b, c);
+                    const glm::vec3 offset = point - closest;
+
+                    if (glm::dot(offset, offset) <= epsilon * epsilon) {
+                        return { point, point, 0.0f };
+                    }
+                }
+            }
+
+            // Kandidaten an den beiden Enden der Kapselachse.
+            const glm::vec3 bottomClosest =
+                closestPointOnTriangle(axisBottom, a, b, c);
+            const glm::vec3 bottomOffset = axisBottom - bottomClosest;
+
+            ClosestPair best{
+                axisBottom,
+                bottomClosest,
+                glm::dot(bottomOffset, bottomOffset)
+            };
+
+            const auto consider = [&](const glm::vec3& onAxis,
+                const glm::vec3& onTriangle) {
+                    const glm::vec3 offset = onAxis - onTriangle;
+                    const float distanceSquared = glm::dot(offset, offset);
+
+                    if (distanceSquared < best.distanceSquared) {
+                        best = { onAxis, onTriangle, distanceSquared };
+                    }
+                };
+
+            consider(axisTop, closestPointOnTriangle(axisTop, a, b, c));
+
+            // Weil die Achse vertikal ist, liegt der beste Punkt auf jeder
+            // Dreieckskante entweder an einer Y-Grenze, an einem Kantenende
+            // oder am Minimum des horizontalen Abstands.
+            for (std::size_t i = 0; i < triangle.size(); ++i) {
+                const glm::vec3& edgeStart = triangle[i];
+                const glm::vec3& edgeEnd = triangle[(i + 1) % triangle.size()];
+                const glm::vec3 edge = edgeEnd - edgeStart;
+
+                const auto considerEdgePoint = [&](float t) {
+                    const glm::vec3 point = edgeStart + t * edge;
+                    const glm::vec3 onAxis(
+                        axisBottom.x,
+                        std::clamp(point.y, axisBottom.y, axisTop.y),
+                        axisBottom.z);
+
+                    consider(onAxis, point);
+                    };
+
+                considerEdgePoint(0.0f);
+                considerEdgePoint(1.0f);
+
+                if (edge.y != 0.0f) {
+                    considerEdgePoint(std::clamp(
+                        (axisBottom.y - edgeStart.y) / edge.y, 0.0f, 1.0f));
+                    considerEdgePoint(std::clamp(
+                        (axisTop.y - edgeStart.y) / edge.y, 0.0f, 1.0f));
+                }
+
+                const glm::vec2 horizontalEdge(edge.x, edge.z);
+                const float horizontalLengthSquared =
+                    glm::dot(horizontalEdge, horizontalEdge);
+
+                if (horizontalLengthSquared > 0.0f) {
+                    const glm::vec2 toAxis(
+                        axisBottom.x - edgeStart.x,
+                        axisBottom.z - edgeStart.z);
+
+                    considerEdgePoint(std::clamp(
+                        glm::dot(toAxis, horizontalEdge) / horizontalLengthSquared,
+                        0.0f, 1.0f));
+                }
+            }
+
+            return best;
+        }
+
+        inline bool sweepCapsuleAgainstTriangle(
             const glm::vec3& start,
-            const glm::vec3& delta,
+            const glm::vec3& displacement,
+            float radius,
+            float halfCylinderHeight,
             const std::array<glm::vec3, 3>& triangle,
             Hit& hit)
         {
-            const glm::vec3 a = triangle[0];
-            const glm::vec3 b = triangle[1];
-            const glm::vec3 c = triangle[2];
+            const glm::vec3 cross = glm::cross(
+                triangle[1] - triangle[0],
+                triangle[2] - triangle[0]);
 
-            const glm::vec3 cross = glm::cross(b - a, c - a);
             const float crossLength = glm::length(cross);
             if (crossLength <= epsilon) {
                 return false;
             }
 
             const glm::vec3 faceNormal = cross / crossLength;
+            const glm::vec3 axisOffset(0.0f, halfCylinderHeight, 0.0f);
             float t = 0.0f;
 
             for (int iteration = 0; iteration < 32; ++iteration) {
-                const glm::vec3 center = start + delta * t;
-                const glm::vec3 closest =
-                    closestPointOnTriangle(center, a, b, c);
+                const glm::vec3 center = start + t * displacement;
+                const ClosestPair closest = closestSegmentTriangle(
+                    center - axisOffset, center + axisOffset, triangle, faceNormal);
 
-                const glm::vec3 separation = center - closest;
-                const float distance = glm::length(separation);
+                const float distance = std::sqrt(closest.distanceSquared);
+                glm::vec3 normal;
+                float penetration = std::max(radius - distance, 0.0f);
 
-                if (distance <= 1.0f + epsilon) {
-                    glm::vec3 normal;
+                if (distance > epsilon) {
+                    normal = (closest.onAxis - closest.onTriangle) / distance;
+                }
+                else {
+                    // Bei einer Achse in der Dreiecksfläche hat der Abstand
+                    // keine eindeutige Richtung. Die Ebenennormale übernimmt.
+                    const float side = glm::dot(center - triangle[0], faceNormal);
+                    normal = faceNormal;
 
-                    if (distance > epsilon) {
-                        normal = separation / distance;
+                    if (side < -epsilon ||
+                        (std::abs(side) <= epsilon &&
+                            glm::dot(displacement, faceNormal) > 0.0f)) {
+                        normal = -faceNormal;
                     }
-                    else {
-                        normal = faceNormal;
-                        if (glm::dot(delta, normal) > 0.0f) {
-                            normal = -normal;
-                        }
-                    }
 
-                    const float penetration = std::max(1.0f - distance, 0.0f);
-                    const float movementIntoSurface = glm::dot(delta, normal);
+                    const float axisExtent = halfCylinderHeight * std::abs(normal.y);
+                    const float signedDistance = glm::dot(center - triangle[0], normal);
+                    penetration = std::max(radius + axisExtent - signedDistance, 0.0f);
+                }
 
-                    // Berührung beim Wegbewegen ignorieren.
-                    if (penetration <= epsilon && movementIntoSurface >= -epsilon) {
+                const float closingSpeed = -glm::dot(displacement, normal);
+
+                if (distance <= radius + epsilon) {
+                    // Tangentiale Bewegung und Wegbewegen bei bloßer Berührung erlauben.
+                    if (penetration <= epsilon && closingSpeed <= epsilon) {
                         return false;
                     }
 
-                    hit.found = true;
-                    hit.time = t;
-                    hit.penetration = penetration;
-                    hit.normal = normal;
+                    hit = { true, t, penetration, normal };
                     return true;
                 }
-
-                const glm::vec3 normal = separation / distance;
-                const float closingSpeed = -glm::dot(delta, normal);
 
                 if (closingSpeed <= epsilon) {
                     return false;
                 }
 
-                const float step = (distance - 1.0f) / closingSpeed;
-                t += std::max(step, epsilon);
-
+                t += (distance - radius) / closingSpeed;
                 if (t > 1.0f) {
                     return false;
                 }
@@ -148,90 +253,75 @@ namespace WallSlide {
             return false;
         }
 
-        glm::vec3 collideAndSlide(
-            const glm::vec3& position,
-            const glm::vec3& velocity,
-            const std::vector<std::array<glm::vec3, 3>>& triangles,
-            int depth)
+        inline glm::vec3 collideAndSlide(
+            glm::vec3 position,
+            glm::vec3 displacement,
+            float radius,
+            float halfCylinderHeight,
+            const std::vector<std::array<glm::vec3, 3>>& triangles)
         {
-            if (depth >= maxIterations ||
-                glm::dot(velocity, velocity) <= epsilon * epsilon) {
-                return position;
-            }
+            for (int iteration = 0; iteration < maxIterations; ++iteration) {
+                Hit nearestHit;
 
-            Hit nearestHit;
+                for (const auto& triangle : triangles) {
+                    Hit candidate;
 
-            for (const auto& triangle : triangles) {
-                Hit candidate;
-                if (sweepUnitSphereAgainstTriangle(
-                    position, velocity, triangle, candidate) &&
-                    (!nearestHit.found || candidate.time < nearestHit.time)) {
-                    nearestHit = candidate;
+                    if (sweepCapsuleAgainstTriangle(
+                        position, displacement, radius, halfCylinderHeight,
+                        triangle, candidate) &&
+                        (!nearestHit.found ||
+                            candidate.time < nearestHit.time ||
+                            (candidate.time == nearestHit.time &&
+                                candidate.penetration > nearestHit.penetration))) {
+                        nearestHit = candidate;
+                    }
+                }
+
+                if (!nearestHit.found) {
+                    return position + displacement;
+                }
+
+                position += displacement * nearestHit.time;
+                position += nearestHit.normal * (nearestHit.penetration + skin);
+
+                displacement *= 1.0f - nearestHit.time;
+
+                const float intoSurface = glm::dot(displacement, nearestHit.normal);
+                if (intoSurface < 0.0f) {
+                    displacement -= intoSurface * nearestHit.normal;
                 }
             }
 
-            if (!nearestHit.found) {
-                return position + velocity;
-            }
-
-            const float velocityLength = glm::length(velocity);
-            const float safeTime =
-                std::max(0.0f, nearestHit.time - skin / velocityLength);
-
-            glm::vec3 newPosition = position + velocity * safeTime;
-            newPosition += nearestHit.normal * (nearestHit.penetration + skin);
-
-            const glm::vec3 remainingMovement =
-                velocity * (1.0f - nearestHit.time);
-
-            const float intoSurface =
-                glm::dot(remainingMovement, nearestHit.normal);
-
-            glm::vec3 slideMovement = remainingMovement;
-            if (intoSurface < 0.0f) {
-                slideMovement -= intoSurface * nearestHit.normal;
-            }
-
-            if (glm::dot(remainingMovement, remainingMovement) <= skin * skin) {
-                return newPosition;
-            }
-
-            return collideAndSlide(
-                newPosition, remainingMovement, triangles, depth + 1);
+            return position;
         }
-
     } // namespace detail
 
-    // startCenter und displacement sind Weltkoordinaten.
-    // radii sind die Halbausdehnungen des Kollisionsellipsoids.
-    inline glm::vec3 resolveEllipsoidSlide(
+    inline glm::vec3 resolveCapsuleSlide(
         const glm::vec3& startCenter,
         const glm::vec3& displacement,
-        const glm::vec3& radii,
+        const glm::vec2& radii,
         const std::vector<MeshTriangle>& worldTriangles)
     {
-        const glm::vec3 safeRadii = glm::max(radii, glm::vec3(0.001f));
+        if (!std::isfinite(radii.x) || !std::isfinite(radii.y)) {
+            return startCenter;
+        }
 
-        // Ellipsoid in Einheitskugel umwandeln.
-        const glm::vec3 start = startCenter / safeRadii;
-        const glm::vec3 velocity = displacement / safeRadii;
+        const float radius = std::max(radii.x, 0.001f);
+        const float halfCylinderHeight = 0.5f * std::max(radii.y, 0.0f);
 
         std::vector<std::array<glm::vec3, 3>> triangles;
         triangles.reserve(worldTriangles.size());
 
         for (const MeshTriangle& triangle : worldTriangles) {
             triangles.push_back({
-                triangle.points[0] / safeRadii,
-                triangle.points[1] / safeRadii,
-                triangle.points[2] / safeRadii
+                triangle.points[0],
+                triangle.points[1],
+                triangle.points[2]
                 });
         }
 
-        const glm::vec3 resolved =
-            detail::collideAndSlide(start, velocity, triangles, 0);
-
-        // Ergebnis zurück in Weltkoordinaten transformieren.
-        return resolved * safeRadii;
+        return detail::collideAndSlide(
+            startCenter, displacement, radius, halfCylinderHeight, triangles);
     }
 
 } // namespace WallSlide

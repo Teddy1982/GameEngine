@@ -15,7 +15,7 @@
 #include "../model/SingleInstanceBehavior.h"
 #include "../model/AssimpLevel.h"
 
-#include "../editor/hierarchy.h"
+#include "../editor/GameObjectHierarchy.h"
 #include "../editor/inspector.h"
 #include "../editor/project.h"
 
@@ -34,7 +34,9 @@ public:
     }
 
     void createFrameModel();
-    void resetPositionWindowOctreeView();
+
+    void createPositionsWindow(VkRenderData& renderData, ModelInstanceCamData& modInstCamData);
+    //void resetPositionWindowOctreeView();
 
     std::string selFilename = "";
     FileType selFileType;
@@ -139,22 +141,11 @@ public:
 
     bool mModelHasFaceAnims = false;
 
-    std::shared_ptr<AssimpLevel> mCurrentLevel = nullptr;
-
     int mSelectedNavTarget = 0;
 
     int mCurrentPlaylistPos = 0;
 
     static int nameInputFilter(ImGuiInputTextCallbackData* data);
-
-    VkLineMesh mOctreeLines{};
-    float mOctreeZoomFactor = 1.0f;
-    glm::vec3 mOctreeRotation = glm::vec3(0.0f);
-    glm::vec3 mOctreeTranslation = glm::vec3(0.0f);
-
-    glm::mat4 mScaleMat = glm::mat4(1.0f);
-    glm::mat4 mRotationMat = glm::mat4(1.0f);
-    glm::mat3 mOctreeViewMat = glm::mat3(1.0f);
 
     VkRenderData* renderData = nullptr;
     ModelInstanceCamData* modInstCamData = nullptr;
@@ -174,6 +165,36 @@ private:
 
         ImGui::SetNextItemWidth(120.0f);
         changed |= ImGui::InputFloat("##value", value, 0.0f, 0.0f, "%.3f");
+
+        ImGui::SameLine(0.0f, 2.0f);
+        if (ImGui::ArrowButton("##up", ImGuiDir_Up)) {
+            *value += step;
+            changed = true;
+        }
+
+        ImGui::SameLine(0.0f, 2.0f);
+        if (ImGui::ArrowButton("##down", ImGuiDir_Down)) {
+            *value -= step;
+            changed = true;
+        }
+
+        ImGui::PopID();
+        return changed;
+    }
+
+    bool InputIntWithArrows(const char* label, int* value, float step = 1)
+    {
+        bool changed = false;
+
+        // Gibt jedem Feld eigene ImGui-IDs, auch für die ArrowButtons.
+        ImGui::PushID(label);
+
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(label);
+        ImGui::SameLine();
+
+        ImGui::SetNextItemWidth(120.0f);
+        changed |= ImGui::InputInt("##value", value, 0.0f, 0.0f);
 
         ImGui::SameLine(0.0f, 2.0f);
         if (ImGui::ArrowButton("##up", ImGuiDir_Up)) {

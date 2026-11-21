@@ -140,9 +140,11 @@ void UserInterface::createFrame(VkRenderData &renderData) {
       ImGuiDockNodeFlags_PassthruCentralNode
   );
   
-  hierarchyWindow.createFrame();
-  inspectorWindow.createFrame();
-  projectWindow.createFrame();
+  if (!mHideEditor) {
+      inspectorWindow.createFrame();
+      projectWindow.createFrame();
+      createPositionsWindow(renderData, *modInstCamData);
+  }
 
   if (ImGuiDockNode* centralNode =
       ImGui::DockBuilderGetCentralNode(dockspaceId)) {
@@ -265,14 +267,14 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
                 }
                 ImGui::EndMenu();
             }
-            if (ImGui::BeginMenu("Bounding Ellipsoid")) {
-                if (ImGui::RadioButton("None##Ellipsoid",
-                    renderData.rdDrawBoundingEllipsoid == collisionDebugDraw::none)) {
-                    renderData.rdDrawBoundingEllipsoid = collisionDebugDraw::none;
+            if (ImGui::BeginMenu("Bounding Capsule")) {
+                if (ImGui::RadioButton("None##Capsule",
+                    renderData.rdDrawBoundingCapsules == collisionDebugDraw::none)) {
+                    renderData.rdDrawBoundingCapsules = collisionDebugDraw::none;
                 }
-                if (ImGui::RadioButton("Selected##Ellipsoid",
-                    renderData.rdDrawBoundingEllipsoid == collisionDebugDraw::ellipsoid)) {
-                    renderData.rdDrawBoundingEllipsoid = collisionDebugDraw::ellipsoid;
+                if (ImGui::RadioButton("Selected##Capsule",
+                    renderData.rdDrawBoundingCapsules == collisionDebugDraw::capsule)) {
+                    renderData.rdDrawBoundingCapsules = collisionDebugDraw::capsule;
                 }
                 ImGui::EndMenu();
             }
@@ -288,6 +290,9 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
         if (ImGui::BeginMenu("View")) {
             ImGui::MenuItem("Instance Positions", nullptr, &mInstancePosWindowOpen);
             ImGui::MenuItem("Status Bar", nullptr, &mStatusBarVisible);
+            ImGui::MenuItem("Level Settings", nullptr, &mShowLevelSettings);
+            ImGui::MenuItem("Show Loaded Levels", nullptr, &mLoadedLevels);
+            ImGui::MenuItem("Show GameObjects", nullptr, &mShowGameObjects);
             ImGui::EndMenu();
         }
 
@@ -570,6 +575,13 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
             if (!modInstCamData.micLevelAddCallbackFunction(filePathName)) {
                 Logger::log(1, "%s error: unable to load level file '%s', unnown error \n", __FUNCTION__, filePathName.c_str());
             }
+            else {
+                Level level;
+                level.fileType = FileType::LEVEL;
+                level.level = modInstCamData.micLevels.at(modInstCamData.micSelectedLevel);
+                level.name = currentPath.filename().string();
+                levelHierarchy.addLevel(level);
+            }
         }
         ImGuiFileDialog::Instance()->Close();
     }
@@ -592,7 +604,7 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
 
         auto showRebindButton = [&](const char* label, int* keyPtr) {
             std::string buttonLabel = std::string(label) + ": " + gControls.getKeyDisplayName(*keyPtr);
-            if (ImGui::Button(buttonLabel.c_str(), ImVec2(250, 30))) {
+            if (ImGui::Button(buttonLabel.c_str(), ImVec2(500, 30))) {
                 rebindContext.awaitingKey = true;
                 rebindContext.actionName = label;
                 rebindContext.targetKey = keyPtr;
@@ -625,6 +637,8 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
         ImGui::Text("Game Engine Settings:");
         showRebindButton("change ApplicationMode", &editableBindings.applicationMode);
         showRebindButton("select AppModeEdit", &editableBindings.appModeEdit);
+        showRebindButton("select AppModePlay", &editableBindings.appModePlay);
+        showRebindButton("select AppModeView", &editableBindings.appModeView);
         showRebindButton("Toggle FullscreenMode", &editableBindings.toggleFullscreen);
         showRebindButton("show ControlsHelp", &editableBindings.showControlsHelpRequest);
         showRebindButton("select InstanceEditModeMove", &editableBindings.instanceEditModeMove);
@@ -664,6 +678,18 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
     renderData.rdLoadConfigRequest = false;
     renderData.rdSaveConfigRequest = false;
     renderData.rdShowControlsHelpRequest = false;
+
+    if (mLoadedLevels && !mHideEditor) {
+        levelHierarchy.createFrame();
+    }
+
+    if (mShowGameObjects && !mHideEditor) {
+        gameObjectHierarchy.createFrame();
+    }
+
+    if (mShowLevelSettings && !mHideEditor) {
+        createFrameLevel(renderData, modInstCamData);
+    }
 }
 
 void UserInterface::hideMouse(bool hide) {
@@ -678,11 +704,8 @@ void UserInterface::hideMouse(bool hide) {
   }
 }
 
-void UserInterface::createStatusBar(
-    VkRenderData& renderData,
-    ModelInstanceCamData& modInstCamData)
-{
-    if (!mStatusBarVisible) {
+void UserInterface::createStatusBar(VkRenderData& renderData, ModelInstanceCamData& modInstCamData) {
+    if (!mStatusBarVisible || mHideEditor) {
         return;
     }
 
@@ -696,8 +719,7 @@ void UserInterface::createStatusBar(
     const int instanceIndex = modInstCamData.micSelectedInstance;
     const auto& instances = modInstCamData.micAssimpInstances;
 
-    if (instanceIndex >= 0 &&
-        static_cast<std::size_t>(instanceIndex) < instances.size()) {
+    if (instanceIndex >= 0 && static_cast<std::size_t>(instanceIndex) < instances.size()) {
 
         inspectorWindow.mCurrentInstance = instances.at(instanceIndex);
     }
@@ -706,14 +728,9 @@ void UserInterface::createStatusBar(
         inspectorWindow.mCurrentInstance.reset();
     }
 
-    ImGui::SetNextWindowPos(
-        ImVec2(0.0f, renderData.rdHeight - 35.0f),
-        ImGuiCond_Always
-    );
+    ImGui::SetNextWindowPos(ImVec2(0.0f, renderData.rdHeight - 35.0f), ImGuiCond_Always);
 
-    ImGui::SetNextWindowSize(
-        ImVec2(renderData.rdWidth, 35.0f)
-    );
+    ImGui::SetNextWindowSize(ImVec2(renderData.rdWidth, 35.0f));
 
     ImGui::SetNextWindowBgAlpha(0.5f);
 
@@ -722,15 +739,9 @@ void UserInterface::createStatusBar(
         ImGui::TextUnformatted("Mode (F10):");
         ImGui::SameLine();
 
-        if (ImGui::Button(
-            renderData.mAppModeMap.at(
-                renderData.rdApplicationMode
-            ).c_str())) {
-
+        if (ImGui::Button(renderData.mAppModeMap.at(renderData.rdApplicationMode).c_str())) {
             if (modInstCamData.micSsetAppModeCallbackFunction) {
-                modInstCamData.micSsetAppModeCallbackFunction(
-                    ++renderData.rdApplicationMode
-                );
+                modInstCamData.micSsetAppModeCallbackFunction(++renderData.rdApplicationMode);
             }
         }
 
@@ -740,53 +751,363 @@ void UserInterface::createStatusBar(
 
         const char* cameraName = "Keine";
 
-        if (cameraIndex >= 0 &&
-            static_cast<std::size_t>(cameraIndex) < cameras.size() &&
-            cameras.at(cameraIndex)) {
-
+        if (cameraIndex >= 0 && static_cast<std::size_t>(cameraIndex) < cameras.size() && cameras.at(cameraIndex)) {
             cameraName = cameras.at(cameraIndex)->getName().c_str();
 
             ImGui::SameLine();
-            ImGui::Text(
-                " | Active Camera: %16s | FPS: %7.2f",
-                cameraName,
-                inspectorWindow.mFramesPerSecond
-            );
+            ImGui::Text(" | Active Camera: %16s | FPS: %7.2f", cameraName, inspectorWindow.mFramesPerSecond);
         }
         else {
             ImGui::SameLine();
-            ImGui::Text(
-                " | Active Camera: %16s | FPS: %7.2f",
-                cameraName,
-                inspectorWindow.mFramesPerSecond
-            );
+            ImGui::Text(" | Active Camera: %16s | FPS: %7.2f", cameraName, inspectorWindow.mFramesPerSecond);
         }
 
         ImGui::SameLine();
 
         if (inspectorWindow.mCurrentInstance) {
-            const InstanceSettings settings =
-                inspectorWindow.mCurrentInstance->getInstanceSettings();
+            const InstanceSettings settings = inspectorWindow.mCurrentInstance->getInstanceSettings();
 
-            ImGui::Text(
-                " | Speed: %2.4f | Accel: %2.4f | State: %6s",
-                glm::length(settings.isSpeed),
-                glm::length(settings.isAccel),
-                modInstCamData.micMoveStateMap.at(
-                    settings.isMoveState
-                ).c_str()
+            ImGui::Text(" | Speed: %2.4f | Accel: %2.4f | State: %6s", glm::length(settings.isSpeed), 
+                glm::length(settings.isAccel), modInstCamData.micMoveStateMap.at(settings.isMoveState).c_str()
             );
         }
         else {
-            ImGui::TextUnformatted(
-                " | Keine Instanz ausgewaehlt"
-            );
+            ImGui::TextUnformatted(" | Keine Instanz ausgewaehlt");
         }
     }
 
     ImGui::End();
 }
 
+void UserInterface::createPositionsWindow(VkRenderData& renderData, ModelInstanceCamData& modInstCamData) {
+    std::shared_ptr<BoundingBox3D> worldBoundaries = modInstCamData.micWorldGetBoundariesCallbackFunction();
+    /* window closed */
+    if (!mInstancePosWindowOpen) {
+        return;
+    }
+
+    ImGuiWindowFlags posWinFlags = 0;
+    ImGui::SetNextWindowBgAlpha(0.5f);
+
+    if (!ImGui::Begin("Instance Positions", &mInstancePosWindowOpen, posWinFlags)) {
+        /* window collapsed */
+        ImGui::End();
+        return;
+    }
+
+    if (ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows)) {
+        /* zoom in/out with mouse wheel */
+        ImGuiIO& io = ImGui::GetIO();
+        mOctreeZoomFactor += 0.025f * io.MouseWheel;
+        mOctreeZoomFactor = std::clamp(mOctreeZoomFactor, 0.1f, 5.0f);
+
+        /* rotate octree view when right mouse button is pressed */
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+            mOctreeRotation.y += io.MouseDelta.x;
+            mOctreeRotation.x += io.MouseDelta.y;
+        }
+
+        /* move octree view when middle mouse button is pressed */
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
+            mOctreeTranslation.x += io.MouseDelta.x;
+            mOctreeTranslation.y += io.MouseDelta.y;
+        }
+    }
+
+    glm::vec4 red = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
+    glm::vec4 yellow = glm::vec4(1.0f, 1.0f, 0.0f, 1.0f);
+    glm::vec4 green = glm::vec4(0.0f, 1.0f, 0.0f, 1.0f);
+    glm::vec4 white = glm::vec4(1.0f, 1.0f, 1.0f, 1.0f);
+
+    mOctreeLines.vertices.clear();
+    /* draw octree boxes first */
+    const std::vector<BoundingBox3D> treeBoxes = modInstCamData.micOctreeGetBoxesCallbackFunction();
+    for (const auto& box : treeBoxes) {
+        AABB boxAABB{};
+        boxAABB.create(box.getFrontTopLeft());
+        boxAABB.addPoint(box.getFrontTopLeft() + box.getSize());
+
+        std::shared_ptr<VkLineMesh> instanceLines = boxAABB.getAABBLines(white);
+        mOctreeLines.vertices.insert(mOctreeLines.vertices.end(), instanceLines->vertices.begin(), instanceLines->vertices.end());
+    }
+
+    /* draw instance AABBs second */
+    for (const auto& instance : modInstCamData.micAssimpInstances) {
+        InstanceSettings instSettings = instance->getInstanceSettings();
+        int instanceId = instSettings.isInstanceIndexPosition;
+        /* skip null instance */
+        if (instanceId == 0) {
+            continue;
+        }
+
+        AABB instanceAABB = instance->getModel()->getAABB(instSettings);
+
+        const auto iter = std::find_if(modInstCamData.micInstanceCollisions.begin(), modInstCamData.micInstanceCollisions.end(),
+            [instanceId](std::pair<int, int> values) {
+                return instanceId == values.first || instanceId == values.second;
+            });
+
+        std::shared_ptr<VkLineMesh> instanceLines = nullptr;
+        if (iter != modInstCamData.micInstanceCollisions.end()) {
+            /* colliding instances in red */
+            instanceLines = instanceAABB.getAABBLines(red);
+        }
+        else {
+            /* all other instances in yellow */
+            instanceLines = instanceAABB.getAABBLines(yellow);
+        }
+        mOctreeLines.vertices.insert(mOctreeLines.vertices.end(), instanceLines->vertices.begin(), instanceLines->vertices.end());
+
+        /* draw a green box around the selected instance */
+        if (modInstCamData.micSelectedInstance == instanceId) {
+            instanceAABB.setMinPos(instanceAABB.getMinPos() - glm::vec3(1.0f));
+            instanceAABB.setMaxPos(instanceAABB.getMaxPos() + glm::vec3(1.0f));
+            instanceLines = instanceAABB.getAABBLines(green);
+        }
+        mOctreeLines.vertices.insert(mOctreeLines.vertices.end(), instanceLines->vertices.begin(), instanceLines->vertices.end());
+    }
+
+    ImDrawList* drawList = ImGui::GetWindowDrawList();
+
+    ImVec2 cursorPos = ImGui::GetCursorScreenPos();
+    ImVec2 windowSize = ImGui::GetWindowSize();
+
+    ImVec2 drawArea = ImVec2(cursorPos.x + windowSize.x - 16.0f, cursorPos.y + windowSize.y - 32.0f);
+    ImVec2 drawAreaCenter = ImVec2(cursorPos.x + windowSize.x / 2.0f - 8.0f, cursorPos.y + windowSize.y / 2.0f - 16.0f);
+
+    drawList->AddRect(cursorPos, drawArea, IM_COL32(255, 255, 255, 192));
+    drawList->AddRectFilled(cursorPos, drawArea, IM_COL32(64, 64, 64, 128));
+    drawList->PushClipRect(cursorPos, drawArea, true);
+
+    mScaleMat = glm::scale(glm::mat4(1.0f), glm::vec3(mOctreeZoomFactor));
+    mRotationMat = glm::rotate(mScaleMat, glm::radians(mOctreeRotation.x), glm::vec3(1.0f, 0.0f, 0.0f));
+    mOctreeViewMat = glm::rotate(mRotationMat, glm::radians(mOctreeRotation.y), glm::vec3(0.0f, 1.0f, 0.0f));
+
+    for (int i = 0; i < mOctreeLines.vertices.size(); i += 2) {
+        VkLineVertex startVert = mOctreeLines.vertices.at(i);
+        VkLineVertex endVert = mOctreeLines.vertices.at(i + 1);
+
+        glm::vec3 startPos = mOctreeViewMat * startVert.position;
+        glm::vec3 endPos = mOctreeViewMat * endVert.position;
+
+        ImVec2 pointStart = ImVec2(drawAreaCenter.x + startPos.x + mOctreeTranslation.x,
+            drawAreaCenter.y + startPos.z + mOctreeTranslation.y);
+        ImVec2 pointEnd = ImVec2(drawAreaCenter.x + endPos.x + mOctreeTranslation.x,
+            drawAreaCenter.y + endPos.z + mOctreeTranslation.y);
+
+        drawList->AddLine(pointStart, pointEnd,
+            ImColor(startVert.color.r, startVert.color.g, startVert.color.b, 0.6f));
+    }
+
+    if (renderData.rdDrawLevelWireframeMiniMap) {
+        for (int i = 0; i < renderData.rdLevelWireframeMiniMapMesh->vertices.size(); i += 2) {
+            VkLineVertex startVert = renderData.rdLevelWireframeMiniMapMesh->vertices.at(i);
+            VkLineVertex endVert = renderData.rdLevelWireframeMiniMapMesh->vertices.at(i + 1);
+
+            glm::vec3 startPos = mOctreeViewMat * startVert.position;
+            glm::vec3 endPos = mOctreeViewMat * endVert.position;
+
+            ImVec2 pointStart = ImVec2(drawAreaCenter.x + startPos.x + mOctreeTranslation.x,
+                drawAreaCenter.y + startPos.z + mOctreeTranslation.y);
+            ImVec2 pointEnd = ImVec2(drawAreaCenter.x + endPos.x + mOctreeTranslation.x,
+                drawAreaCenter.y + endPos.z + mOctreeTranslation.y);
+
+            drawList->AddLine(pointStart, pointEnd,
+                ImColor(startVert.color.r, startVert.color.g, startVert.color.b, 0.1f));
+        }
+    }
+
+    drawList->PopClipRect();
+
+    ImGui::End();
+}
+
+void UserInterface::createFrameLevel(VkRenderData& renderData, ModelInstanceCamData& modInstCamData) {
+    ImGuiIO& io = ImGui::GetIO();
+    ImGuiWindowFlags imguiWindowFlags = 0;
+
+    /* clamp manual input on all sliders to min/max */
+    ImGuiSliderFlags flags = ImGuiSliderFlags_AlwaysClamp;
+
+    if (ImGui::Begin("Level Settings", &mShowLevelSettings, imguiWindowFlags)) {
+        /* state is changed during model deletion, so save it first */
+        bool levelListEmtpy = modInstCamData.micLevels.size() == 1;
+        bool nullLevelSelected = modInstCamData.micSelectedLevel == 0;
+        std::string selectedLevelName = "None";
+
+        LevelSettings settings;
+
+        if (levelHierarchy.selectedIndex != -1) {
+            if (!nullLevelSelected) {
+                if (mCurrentLevel != modInstCamData.micLevels.at(modInstCamData.micSelectedLevel)) {
+                    mCurrentLevel = modInstCamData.micLevels.at(modInstCamData.micSelectedLevel);
+                }
+                settings = mCurrentLevel->getLevelSettings();
+                selectedLevelName = levelHierarchy.levels.at(levelHierarchy.selectedIndex).name;
+            }
+
+            ImGui::BeginDisabled(levelListEmtpy);
+
+            /* map with loaded levels */
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("Level: %s", levelHierarchy.levels.at(levelHierarchy.selectedIndex).name.c_str());
+
+            /* level settings, like instance */
+            bool recreateLevelData = false;
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("Swap Y/Z axes:     ");
+            ImGui::SameLine();
+            if (ImGui::Checkbox("##LevelAxisSwap", &settings.lsSwapYZAxis)) {
+                recreateLevelData = true;
+            }
+
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("Pos (X/Y/Z):       ");
+            ImGui::SameLine();
+            ImGui::SliderFloat3("##LevelPos", glm::value_ptr(settings.lsWorldPosition),
+                -150.0f, 150.0f, "%.3f", flags);
+            if (ImGui::IsItemDeactivatedAfterEdit() || ImGui::IsItemActive()) {
+                recreateLevelData = true;
+            }
+
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("Rotation (X/Y/Z):  ");
+            ImGui::SameLine();
+            ImGui::SliderFloat3("##LevelRot", glm::value_ptr(settings.lsWorldRotation),
+                -180.0f, 180.0f, "%.3f", flags);
+            if (ImGui::IsItemDeactivatedAfterEdit() || ImGui::IsItemActive()) {
+                recreateLevelData = true;
+            }
+
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("Scale:             ");
+            ImGui::SameLine();
+            ImGui::SliderFloat("##LevelScale", &settings.lsScale,
+                0.001f, 10.0f, "%.4f", flags);
+            if (ImGui::IsItemDeactivatedAfterEdit() || ImGui::IsItemActive()) {
+                recreateLevelData = true;
+            }
+
+            ImGui::Text("                   ");
+            ImGui::SameLine();
+            if (ImGui::Button("Reset Values to Zero##Level")) {
+                LevelSettings defaultSettings{};
+                std::string levelFileName = settings.lsLevelFilename;
+                std::string levelFileNamePath = settings.lsLevelFilenamePath;
+
+                settings = defaultSettings;
+                settings.lsLevelFilename = levelFileName;
+                settings.lsLevelFilenamePath = levelFileNamePath;
+
+                recreateLevelData = true;
+            }
+
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("Colliding Tris:    %10i", renderData.rdNumberOfCollidingTriangles);
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("Ground Tris:       %10i", renderData.rdNumberOfCollidingGroundTriangles);
+
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("Max Ground Slope:  ");
+            ImGui::SameLine();
+            ImGui::SliderFloat("##MaxSlope", &renderData.rdMaxLevelGroundSlopeAngle,
+                0.0f, 45.0f, "%.2f", flags);
+            if (ImGui::IsItemDeactivatedAfterEdit() || ImGui::IsItemActive()) {
+                recreateLevelData = true;
+            }
+
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("Max Stair Height:  ");
+            ImGui::SameLine();
+            ImGui::SliderFloat("##MaxStairHeight", &renderData.rdMaxStairstepHeight,
+                0.1f, 3.0f, "%.2f", flags);
+            if (ImGui::IsItemDeactivatedAfterEdit() || ImGui::IsItemActive()) {
+                recreateLevelData = true;
+            }
+
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("Simple Gravity:    ");
+            ImGui::SameLine();
+            ImGui::Checkbox("##EnableGravity", &renderData.rdEnableSimpleGravity);
+
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("Draw AABB:         ");
+            ImGui::SameLine();
+            ImGui::Checkbox("##DrawLevelAABB", &renderData.rdDrawLevelAABB);
+
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("Draw Wireframe:    ");
+            ImGui::SameLine();
+            ImGui::Checkbox("##DrawLevelWireframe", &renderData.rdDrawLevelWireframe);
+
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("Draw Wire Map:     ");
+            ImGui::SameLine();
+            ImGui::Checkbox("##DrawLevelWireframeMiniMap", &renderData.rdDrawLevelWireframeMiniMap);
+
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("Draw Octree:       ");
+            ImGui::SameLine();
+            ImGui::Checkbox("##DrawLevelOctree", &renderData.rdDrawLevelOctree);
+
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("Octree Max Depth:  ");
+            ImGui::SameLine();
+            ImGui::SliderInt("##LevelOctreeMaxDepth", &renderData.rdLevelOctreeMaxDepth, 1, 10, "%d", flags);
+            if (ImGui::IsItemDeactivatedAfterEdit() || ImGui::IsItemActive()) {
+                recreateLevelData = true;
+            }
+
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("Octree Threshold:  ");
+            ImGui::SameLine();
+            ImGui::SliderInt("##LevelOctreeThreshold", &renderData.rdLevelOctreeThreshold, 1, 20, "%d", flags);
+            if (ImGui::IsItemDeactivatedAfterEdit() || ImGui::IsItemActive()) {
+                recreateLevelData = true;
+            }
+
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("Draw Ground Tris:  ");
+            ImGui::SameLine();
+            ImGui::Checkbox("##DrawGroundTriangles", &renderData.rdDrawGroundTriangles);
+
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("Draw Collisions:   ");
+            ImGui::SameLine();
+            ImGui::Checkbox("##DrawLevelCollidingTriangles", &renderData.rdDrawLevelCollisionTriangles);
+
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("Draw Neighbor Tris:");
+            ImGui::SameLine();
+            ImGui::Checkbox("##DrawGroundNeihgbors", &renderData.rdDrawNeighborTriangles);
+
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("Draw Instance Path:");
+            ImGui::SameLine();
+            ImGui::Checkbox("##DrawInstancePaths", &renderData.rdDrawInstancePaths);
+
+            if (!nullLevelSelected) {
+                modInstCamData.micLevels.at(modInstCamData.micSelectedLevel)->setLevelSettings(settings);
+                if (recreateLevelData) {
+                    modInstCamData.micLevelGenerateLevelDataCallbackFunction();
+                }
+            }
+
+            ImGui::EndDisabled();
+        }
+        else {
+            ImGui::Text("No Level Selected");
+        }
+    }
+
+    ImGui::End();
+}
+
+void UserInterface::resetPositionWindowOctreeView() {
+    mOctreeZoomFactor = 0.5f;
+    mOctreeRotation = glm::vec3(-65.0f, 55.0f, 0.0f);
+    mOctreeTranslation = glm::vec3(0.0f);
+}
 
 void UserInterface::render(VkRenderData& renderData) {
     // Falls die Steuerung verändert wird, erscheint dieses Fenster

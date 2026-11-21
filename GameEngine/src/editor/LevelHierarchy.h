@@ -4,22 +4,26 @@
 #include <cstdint>
 #include <string>
 #include <vector>
-#include "../gameobject/gameObject.h"
+#include "../level/level.h"
 #include "../vulkan/ModelInstanceCamData.h"
 
-class HierarchyWindow {
+class LevelHierarchy {
 public:
 
 	void setModelInstanceCamData(ModelInstanceCamData& data) {
 		modInstCamData = &data;
 	}
 
-	void addGameObject(GameObject gameObject);
+	void addLevel(Level level);
 
-	std::size_t cloneGameObject(std::uint64_t sourceId, std::size_t count);
 	void createFrame();
 
-	std::vector<GameObject> gameObjects;
+	void resetLevelHierarchy() {
+		selectedIndex = -1;
+		levels.clear();
+	}
+
+	std::vector<Level> levels;
 
 	bool isHighlighting = true;
 	int selectedIndex = -1;
@@ -29,5 +33,4 @@ public:
 private:
 
 	ModelInstanceCamData* modInstCamData = nullptr;
-
 };

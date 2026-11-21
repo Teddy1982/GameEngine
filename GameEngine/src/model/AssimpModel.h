@@ -82,11 +82,13 @@ class AssimpModel {
 
     void setManualAABB(const glm::vec3& minPos, const glm::vec3& maxPos);
 
-    void setWallSlideEllipsoidRadii(glm::vec3 radii);
-    void setWallSlideEllipsoidOffset(glm::vec3 offset);
+    void setCapsuleDimensions(glm::vec2 dimensions);
+    void setCapsuleOffset(glm::vec3 offset);
+    void setCapsuleSegments(glm::ivec2 segments);
 
-    glm::vec3 getWallSlideEllipsoidRadii();
-    glm::vec3 getWallSlideEllipsoidOffset();
+    glm::vec2 getCapsuleDimensions();
+    glm::vec3 getCapsuleOffset();
+    glm::ivec2 getCapsuleSegments();
 
     void cleanup(VkRenderData &renderData);
 

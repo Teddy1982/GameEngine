@@ -9,10 +9,12 @@ RebindContext rebindContext;
 std::vector<std::pair<std::vector<std::string>, FileType>> fileDataTypes = {
 	{{".h", ".hpp", ".cpp"},FileType::SCRIPT },
 	{{".gltf",".glb",".obj",".fbx",".dae",".mdl",".md3",".pk3"},FileType::MODEL },
+	{{".gltf",".glb",".obj",".fbx",".dae",".mdl",".md3",".pk3"},FileType::LEVEL },
 	{{".bmp", ".png"},FileType::TEXTURE },
 	{{".wav", ".mp3"},FileType::AUDIO }
 };
 
-HierarchyWindow hierarchyWindow;
+GameObjectHierarchy gameObjectHierarchy;
 InspectorWindow inspectorWindow;
 ProjectWindow projectWindow;
+LevelHierarchy levelHierarchy;
