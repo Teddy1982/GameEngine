@@ -26,6 +26,10 @@ class UserInterface {
           modInstCamData = &data;
       }
 
+      void setSkyboxTexture(VkTextureData& data) {
+          skyboxTexture = &data;
+      }
+
     bool init(VkRenderData& renderData);
     void hideMouse(bool hide);
 
@@ -56,15 +60,18 @@ private:
     const char* settingKeyName;
     std::shared_ptr<AssimpLevel> mCurrentLevel = nullptr;
 
-    bool isControlsSetting = false;
+    bool mControlsSetting = false;
+    bool mSkyboxValid = false;
 
     bool mInstancePosWindowOpen = false;
     bool mStatusBarVisible = true;
     bool mLoadedLevels = true;
     bool mShowGameObjects = true;
     bool mShowLevelSettings = false;
+    bool mDrawSkybox = false;
 
     bool mControlsWindowOpen = false;
 
     ModelInstanceCamData* modInstCamData = nullptr;
+    VkTextureData* skyboxTexture = nullptr;
 };

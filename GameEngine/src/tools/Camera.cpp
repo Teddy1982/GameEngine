@@ -23,7 +23,7 @@ void Camera::updateCamera(VkRenderData& renderData, float deltaTime) {
   }
 
   /* default handling is free camera if nothing has been locked  */
-  if (!mCamSettings.csInstanceToFollow.lock()) {
+  if (mCamSettings.csCamType == cameraType::thirdPerson_editMode || !mCamSettings.csInstanceToFollow.lock()) {
     updateCameraView(renderData, deltaTime);
     updateCameraPosition(renderData, deltaTime);
     return;

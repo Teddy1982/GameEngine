@@ -802,6 +802,9 @@ void InspectorWindow::createFrameModel() {
                 if (ImGui::BeginCombo("##CamTypeCombo",
                     modInstCamData->micCameraTypeMap.at(settings.csCamType).c_str())) {
                     for (int i = 0; i < modInstCamData->micCameraTypeMap.size(); ++i) {
+                        if (static_cast<cameraType>(i) == cameraType::thirdPerson_editMode) {
+                            continue;
+                        }
                         const bool isSelected = (static_cast<int>(settings.csCamType) == i);
                         if (ImGui::Selectable(modInstCamData->micCameraTypeMap[static_cast<cameraType>(i)].c_str(), isSelected)) {
                             settings.csCamType = static_cast<cameraType>(i);
@@ -1324,7 +1327,9 @@ void InspectorWindow::createFrameModel() {
 
             static float blendFactor = 0.0f;
 
-            if (numberOfInstances > 0 && modInstCamData->micSelectedInstance > 0) {
+            //if (numberOfInstances > 0 && modInstCamData->micSelectedInstance > 0) {
+            if (numberOfInstances > 0 && gameObjectHierarchy.selectedIndex != -1) {
+                mCurrentInstance = gameObjectHierarchy.gameObjects.at(gameObjectHierarchy.selectedIndex).instance;
                 mCurrentModel = mCurrentInstance->getModel();
                 settings = mCurrentInstance->getInstanceSettings();
 
@@ -1601,7 +1606,8 @@ void InspectorWindow::createFrameModel() {
             static int clipNr = 0;
             static float clipSpeed = 1.0f;
 
-            if (numberOfInstances > 0 && modInstCamData->micSelectedInstance > 0) {
+            if (numberOfInstances > 0 && gameObjectHierarchy.selectedIndex != -1) {
+                mCurrentInstance = gameObjectHierarchy.gameObjects.at(gameObjectHierarchy.selectedIndex).instance;
                 mCurrentModel = mCurrentInstance->getModel();
                 settings = mCurrentInstance->getInstanceSettings();
 
@@ -1753,7 +1759,8 @@ void InspectorWindow::createFrameModel() {
             static moveState stateOne = moveState::idle;
             static moveState stateTwo = moveState::idle;
 
-            if (numberOfInstances > 0 && modInstCamData->micSelectedInstance > 0) {
+            if (numberOfInstances > 0 && gameObjectHierarchy.selectedIndex != -1) {
+                mCurrentInstance = gameObjectHierarchy.gameObjects.at(gameObjectHierarchy.selectedIndex).instance;
                 mCurrentModel = mCurrentInstance->getModel();
 
                 numberOfClips = mCurrentModel->getAnimClips().size();
@@ -1860,7 +1867,8 @@ void InspectorWindow::createFrameModel() {
             ModelSettings modSettings;
             static int clipNr = 0;
 
-            if (numberOfInstances > 0 && modInstCamData->micSelectedInstance > 0) {
+            if (numberOfInstances > 0 && gameObjectHierarchy.selectedIndex != -1) {
+                mCurrentInstance = gameObjectHierarchy.gameObjects.at(gameObjectHierarchy.selectedIndex).instance;
                 mCurrentModel = mCurrentInstance->getModel();
                 settings = mCurrentInstance->getInstanceSettings();
                 modSettings = mCurrentModel->getModelSettings();
@@ -1960,7 +1968,8 @@ void InspectorWindow::createFrameModel() {
 
             ModelSettings modSettings;
 
-            if (numberOfInstances > 0 && modInstCamData->micSelectedInstance > 0) {
+            if (numberOfInstances > 0 && gameObjectHierarchy.selectedIndex != -1) {
+                mCurrentInstance = gameObjectHierarchy.gameObjects.at(gameObjectHierarchy.selectedIndex).instance;
                 mCurrentModel = mCurrentInstance->getModel();
                 modSettings = mCurrentModel->getModelSettings();
 
@@ -2041,7 +2050,8 @@ void InspectorWindow::createFrameModel() {
 
             ImGui::BeginDisabled(selectedNode == -1);
 
-            if (numberOfInstances > 0 && modInstCamData->micSelectedInstance > 0) {
+            if (numberOfInstances > 0 && gameObjectHierarchy.selectedIndex != -1) {
+                mCurrentInstance = gameObjectHierarchy.gameObjects.at(gameObjectHierarchy.selectedIndex).instance;
                 mCurrentModel = mCurrentInstance->getModel();
                 settings = mCurrentInstance->getInstanceSettings();
                 modSettings = mCurrentModel->getModelSettings();
@@ -2155,7 +2165,8 @@ void InspectorWindow::createFrameModel() {
 
             static std::vector<std::string> nodeNames;
 
-            if (numberOfInstances > 0 && modInstCamData->micSelectedInstance > 0) {
+            if (numberOfInstances > 0 && gameObjectHierarchy.selectedIndex != -1) {
+                mCurrentInstance = gameObjectHierarchy.gameObjects.at(gameObjectHierarchy.selectedIndex).instance;
                 mCurrentModel = mCurrentInstance->getModel();
                 modSettings = mCurrentModel->getModelSettings();
 
@@ -2361,8 +2372,9 @@ void InspectorWindow::createFrameModel() {
             ImGui::BeginDisabled(modelListEmtpy || nullInstanceSelected);
 
             InstanceSettings settings;
-            if (numberOfInstances > 0) {
-//                mCurrentModel = mCurrentInstance->getModel();
+            if (numberOfInstances > 0 && gameObjectHierarchy.selectedIndex != -1) {
+                mCurrentInstance = gameObjectHierarchy.gameObjects.at(gameObjectHierarchy.selectedIndex).instance;
+                mCurrentModel = mCurrentInstance->getModel();
                 mCurrentModel = modInstCamData->micAssimpInstances.at(modInstCamData->micSelectedInstance)->getModel();
                 mModelHasFaceAnims = mCurrentModel->hasAnimMeshes();
 
@@ -2472,7 +2484,7 @@ void InspectorWindow::createFrameModel() {
 
             size_t numTrees = modInstCamData->micBehaviorData.size();
 
-            ImGui::BeginDisabled(numTrees == 0);
+            //ImGui::BeginDisabled(numTrees == 0);
             if (numTrees == 0) {
                 mSelectedTreeName = "None";
                 mBehaviorManager.reset();
@@ -2641,7 +2653,7 @@ void InspectorWindow::createFrameModel() {
 
             ImGui::EndDisabled();
 
-            ImGui::EndDisabled();
+            //ImGui::EndDisabled();
 
             if (numberOfInstances > 0) {
                 mCurrentInstance->setInstanceSettings(settings);

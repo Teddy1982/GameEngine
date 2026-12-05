@@ -276,31 +276,47 @@ void GameObjectHierarchy::createFrame() {
                     ) == instances.end();
 
                 if (removed) {
-                    if (selectedId == pendingDeleteId) {
-                        selectedId = 0;
-                        const auto model = object->instance->getModel();
+                    const auto model = object->instance->getModel();
+                    const std::string modelPath = model->getModelFileName();
 
-                        const auto instanceCount = std::count_if(
+                    const bool modelStillUsed = std::any_of(
+                        instances.begin(),
+                        instances.end(),
+                        [&model](const auto& remainingInstance) {
+                            return remainingInstance &&
+                                remainingInstance->getModel() == model;
+                        }
+                    );
+
+                    const bool removedSelectedObject = selectedId == pendingDeleteId;
+
+                    gameObjects.erase(object);
+
+                    if (removedSelectedObject) {
+                        selectedId = 0;
+                        selectedIndex = -1;
+                        inspectorWindow.setData("", FileType::UNDEFINED);
+                    }
+                    else if (selectedId != 0) {
+                        const auto selectedObject = std::find_if(
                             gameObjects.begin(),
                             gameObjects.end(),
-                            [&](const GameObject& gameObject) {
-                                return gameObject.instance &&
-                                    gameObject.instance->getModel() == model;
+                            [](const GameObject& gameObject) {
+                                return gameObject.id == selectedId;
                             }
                         );
 
-                        if (instanceCount == 1) {
-                            modInstCamData->micModelDeleteCallbackFunction(object->instance->getModel()->getModelFileNamePath(), true);
-                        }
-                        
+                        selectedIndex = selectedObject == gameObjects.end()
+                            ? -1
+                            : static_cast<int>(selectedObject - gameObjects.begin());
                     }
-                    gameObjects.erase(object);
-
-                    selectedIndex = -1;
-                    inspectorWindow.setData("", FileType::UNDEFINED);
 
                     if (renameId == pendingDeleteId) {
                         renameId = 0;
+                    }
+
+                    if (!modelStillUsed) {
+                        modInstCamData->micModelDeleteCallbackFunction(modelPath, true);
                     }
                 }
                 else {

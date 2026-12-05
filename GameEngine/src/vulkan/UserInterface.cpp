@@ -176,6 +176,7 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
 
     bool loadModelRequest = false;
     bool loadLevelRequest = false;
+    bool loadSkyboxRequest = false;
 
     bool openUnsavedChangesNewDialog = false;
     bool openUnsavedChangesLoadDialog = false;
@@ -214,6 +215,7 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
 
         if (ImGui::BeginMenu("Levels")) {
             ImGui::MenuItem("Load Level...", nullptr, &loadLevelRequest);
+            ImGui::MenuItem("Load Skybox...", nullptr, &loadSkyboxRequest);
             ImGui::EndMenu();
         }
 
@@ -293,6 +295,7 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
             ImGui::MenuItem("Level Settings", nullptr, &mShowLevelSettings);
             ImGui::MenuItem("Show Loaded Levels", nullptr, &mLoadedLevels);
             ImGui::MenuItem("Show GameObjects", nullptr, &mShowGameObjects);
+            ImGui::MenuItem("Draw Skybox", nullptr, &mDrawSkybox);
             ImGui::EndMenu();
         }
 
@@ -549,7 +552,7 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
     /* load level */
     if (loadLevelRequest) {
         IGFD::FileDialogConfig config;
-        config.path = ".";
+        config.path = "./projects/demo/Assets/Levels";
         config.countSelectionMax = 1;
         config.flags = ImGuiFileDialogFlags_Modal;
         ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
@@ -586,6 +589,43 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
         ImGuiFileDialog::Instance()->Close();
     }
 
+    if (loadSkyboxRequest) {
+        IGFD::FileDialogConfig config;
+        config.path = "./projects/demo/Assets/Textures/Skybox";
+        config.countSelectionMax = 1;
+        config.flags = ImGuiFileDialogFlags_Modal;
+        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ImGuiFileDialog::Instance()->OpenDialog("ChooseSkyboxFile", "Choose Skybox File",
+            "Supported Level Files{.png,.jpg,.jpeg,.tga}", config);
+    }
+
+    if (ImGuiFileDialog::Instance()->Display("ChooseSkyboxFile")) {
+        if (ImGuiFileDialog::Instance()->IsOk()) {
+
+            std::string filePathName = ImGuiFileDialog::Instance()->GetFilePathName();
+
+            /* try to construct a relative path */
+            std::filesystem::path currentPath = std::filesystem::current_path();
+            std::string relativePath = std::filesystem::relative(filePathName, currentPath).generic_string();
+
+            if (!relativePath.empty()) {
+                filePathName = relativePath;
+            }
+            /* Windows does understand forward slashes, but std::filesystem preferres backslashes... */
+            std::replace(filePathName.begin(), filePathName.end(), '\\', '/');
+
+            if (!Texture::loadCubemapTexture(renderData, *skyboxTexture, filePathName, false)) {
+                mSkyboxValid = false;
+                Logger::log(1, "%s error: could not load skybox texture '%s'\n", __FUNCTION__, filePathName.c_str());
+            }
+            else {
+                mSkyboxValid = true;
+                mDrawSkybox = true;
+            }
+        }
+        ImGuiFileDialog::Instance()->Close();
+    }
+
     /* show help text */
     if (renderData.rdShowControlsHelpRequest && !mControlsHelpText.empty()) {
         ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
@@ -612,11 +652,11 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
             };
 
         if (rebindContext.awaitingKey) {
-            isControlsSetting = true;
+            mControlsSetting = true;
             settingKeyName = rebindContext.actionName.c_str();
         }
         else {
-            isControlsSetting = false;
+            mControlsSetting = false;
         }
         ImGui::Text("\nMove Camera:");   
         showRebindButton("Move Up", &editableBindings.cameraUp);
@@ -689,6 +729,13 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
 
     if (mShowLevelSettings && !mHideEditor) {
         createFrameLevel(renderData, modInstCamData);
+    }
+
+    if (mDrawSkybox && mSkyboxValid) {
+        renderData.rdDrawSkybox = true;
+    }
+    else {
+        renderData.rdDrawSkybox = false;
     }
 }
 
@@ -1111,7 +1158,7 @@ void UserInterface::resetPositionWindowOctreeView() {
 
 void UserInterface::render(VkRenderData& renderData) {
     // Falls die Steuerung verändert wird, erscheint dieses Fenster
-    if (isControlsSetting) {
+    if (mControlsSetting) {
         ImGui::SetNextWindowPos(thinkingWindowPos);
         ImGui::SetNextWindowSize(ImVec2(250, 100));
         ImGui::Begin("Steuerung:");

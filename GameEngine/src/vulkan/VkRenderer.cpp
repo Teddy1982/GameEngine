@@ -225,6 +225,7 @@ bool VkRenderer::init(unsigned int width, unsigned int height) {
   mModelInstCamData.micCameraTypeMap[cameraType::free] = "Free";
   mModelInstCamData.micCameraTypeMap[cameraType::firstPerson] = "First Person";
   mModelInstCamData.micCameraTypeMap[cameraType::thirdPerson] = "Third Person";
+  mModelInstCamData.micCameraTypeMap[cameraType::thirdPerson_editMode] = "Third Person (Edit Mode)";
   mModelInstCamData.micCameraTypeMap[cameraType::stationary] = "Stationary (fixed)";
   mModelInstCamData.micCameraTypeMap[cameraType::stationaryFollowing] = "Stationary (following target)";
 
@@ -267,6 +268,7 @@ bool VkRenderer::init(unsigned int width, unsigned int height) {
   mModelInstCamData.micHeadMoveAnimationNameMap[headMoveDirection::down] = "Down";
 
   mUserInterface.setModelInstanceCamData(mModelInstCamData);
+  mUserInterface.setSkyboxTexture(mSkyboxTexture);
   projectWindow.setModelInstanceCamData(mModelInstCamData);
   gameObjectHierarchy.setModelInstanceCamData(mModelInstCamData);
   inspectorWindow.init(mRenderData);
@@ -333,14 +335,15 @@ bool VkRenderer::init(unsigned int width, unsigned int height) {
   VkSkyboxMesh skyboxMesh = mSkyboxModel.getVertexData();
   VertexBuffer::uploadData(mRenderData, mSkyboxBuffer, skyboxMesh);
 
-  const std::string texName = "textures/skybox.jpg";
+ /*
+  const std::string texName = "assets/skybox/skybox.jpg";
   if (!Texture::loadCubemapTexture(mRenderData, mSkyboxTexture, texName, false)) {
     Logger::log(1, "%s error: could not load skybox texture '%s'\n", __FUNCTION__, texName.c_str());
     return false;
   }
 
   Logger::log(1, "%s: skybox successfully loaded\n", __FUNCTION__);
-
+*/
   mBehaviorManager = std::make_shared<BehaviorManager>();
   mInstanceNodeActionCallbackFunction = [this](std::shared_ptr<AssimpInstance> instance, graphNodeType nodeType,
       instanceUpdateType updateType, nodeCallbackVariant data, bool extraSetting) {
@@ -4593,6 +4596,15 @@ void VkRenderer::handleMousePositionEvents(double xPos, double yPos) {
 
     CameraSettings camSettings = cam->getCameraSettings();
 
+    if (mRenderData.rdApplicationMode == appMode::edit) {
+        if (camSettings.csCamType == cameraType::thirdPerson) {
+            camSettings.csCamType = cameraType::thirdPerson_editMode;
+        }
+    }
+    else if (camSettings.csCamType == cameraType::thirdPerson_editMode) {
+        camSettings.csCamType = cameraType::thirdPerson;
+    }
+
     const bool isThirdPersonCamera = camSettings.csCamType == cameraType::thirdPerson;
 
     const bool rotateCamera = mMouseLock || camSettings.csCamType == cameraType::thirdPerson;
@@ -6234,7 +6246,7 @@ bool VkRenderer::createSelectedBoundingSpheres() {
     bufferResized |= ShaderStorageBuffer::checkForResize(mRenderData, mBoundingSphereBuffer, numberOfSpheres * sizeof(glm::vec4));
 
     if (bufferResized) {
-      updateDescriptorSets();
+//      updateDescriptorSets();
       updateSphereComputeDescriptorSets();
     }
 
@@ -7990,13 +8002,13 @@ bool VkRenderer::draw(float deltaTime) {
     mRenderData.rdUploadToVBOTime += mUploadToVBOTimer.stop();
 
     vkCmdBindPipeline(mRenderData.rdLineCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, mRenderData.rdLinePipeline);
+    vkCmdSetLineWidth(mRenderData.rdLineCommandBuffer, 3.0f);
 
     vkCmdBindDescriptorSets(mRenderData.rdLineCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
       mRenderData.rdLinePipelineLayout, 0, 1, &mRenderData.rdLineDescriptorSet, 0, nullptr);
 
     VkDeviceSize offset = 0;
     vkCmdBindVertexBuffers(mRenderData.rdLineCommandBuffer, 0, 1, &mLineVertexBuffer.buffer, &offset);
-    vkCmdSetLineWidth(mRenderData.rdLineCommandBuffer, 3.0f);
     vkCmdDraw(mRenderData.rdLineCommandBuffer, static_cast<uint32_t>(mLineMesh->vertices.size()), 1, 0, 0);
   }
 
@@ -8041,7 +8053,8 @@ bool VkRenderer::draw(float deltaTime) {
 
       // Dieselbe Pipeline und Descriptor-Sets wie beim mLineMesh-Zeichnen binden.
       vkCmdBindPipeline(mRenderData.rdLineCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, mRenderData.rdLinePipeline);
-
+      vkCmdSetLineWidth(mRenderData.rdLineCommandBuffer, 3.0f);
+      
       vkCmdBindDescriptorSets(mRenderData.rdLineCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
           mRenderData.rdLinePipelineLayout, 0, 1, &mRenderData.rdLineDescriptorSet, 0, nullptr);
 
@@ -8054,6 +8067,7 @@ bool VkRenderer::draw(float deltaTime) {
   /* TEST */
   if (mCollidingSphereCount > 0) {
       vkCmdBindPipeline(mRenderData.rdLineCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, mRenderData.rdSpherePipeline);
+      vkCmdSetLineWidth(mRenderData.rdLineCommandBuffer, 3.0f);
 
       vkCmdBindDescriptorSets(
           mRenderData.rdLineCommandBuffer,
@@ -8063,7 +8077,6 @@ bool VkRenderer::draw(float deltaTime) {
           0, nullptr);
 
       VkDeviceSize offset = 0;
-      vkCmdSetLineWidth(mRenderData.rdLineCommandBuffer, 3.0f);
 
       const uint32_t count = static_cast<uint32_t>(mCollidingSphereCount);
       const uint32_t selectedIndex = mRenderData.rdEditedSphereIndex;
@@ -8105,10 +8118,10 @@ bool VkRenderer::draw(float deltaTime) {
       mRenderData.rdDrawLevelOctree || mRenderData.rdDrawIKDebugLines ||
       mRenderData.rdDrawInstancePaths || mRenderData.rdDrawNeighborTriangles) {
     vkCmdBindPipeline(mRenderData.rdLineCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, mRenderData.rdLinePipeline);
+    vkCmdSetLineWidth(mRenderData.rdLineCommandBuffer, 3.0f);
 
     vkCmdBindDescriptorSets(mRenderData.rdLineCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
       mRenderData.rdLinePipelineLayout, 0, 1, &mRenderData.rdLineDescriptorSet, 0, nullptr);
-    vkCmdSetLineWidth(mRenderData.rdLineCommandBuffer, 3.0f);
   }
 
   mLevelCollisionTimer.start();

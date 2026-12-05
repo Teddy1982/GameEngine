@@ -39,6 +39,7 @@ enum class cameraType : uint8_t {
   free = 0,
   firstPerson,
   thirdPerson,
+  thirdPerson_editMode,
   stationary,
   stationaryFollowing
 };

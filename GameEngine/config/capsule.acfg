@@ -13,8 +13,8 @@ settings:
   interaction-max-range: 10
   interaction-fov: 45
   gravity-enabled: true
-  level-collision-ground-slope: 0
-  level-collision-max-stairstep-height: 1
+  level-collision-ground-slope: 45
+  level-collision-max-stairstep-height: 3
   inverse-kinematics-enabled: false
   inverse-kinematics-iterations: 10
   navigation-enabled: false
@@ -45,9 +45,9 @@ cameras:
     camera-projection: 0
     field-of-view: 100
   - camera-name: FreeCam1
-    position: [-4.3563886, 0.9157953, -5.8220997]
-    view-azimuth: 149.49756
-    view-elevation: 15.800004
+    position: [-5.854169, -4.7532787, 26.211838]
+    view-azimuth: 49.499214
+    view-elevation: 44.599945
     camera-type: 2
     camera-projection: 0
     field-of-view: 40
@@ -84,8 +84,8 @@ models:
       - [0, 0, 0, 1]
       - [0, 0, 0, 1]
     forward-speed-factor: 4
-    capsule-dimensions: [1.85, 2.4]
-    capsule-offset: [0, 2.5, 0]
+    capsule-dimensions: [1.85, 1.9000001]
+    capsule-offset: [0, 3, 0]
     capsule-segments: [12, 24]
 
 node-trees:
@@ -93,8 +93,8 @@ node-trees:
 
 instances:
   - model-file: Voxel.glb
-    position: [2.9695807, 0, 6.613714]
-    rotation: [0, -77.4975, 0]
+    position: [2.2671764, 0.7790068, 19.275362]
+    rotation: [0, 5.096408, 0]
     scale: 0.3231
     swap-axes: false
     1st-anim-clip-number: 0
