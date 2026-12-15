@@ -33,9 +33,12 @@ void EventNode::draw(ModelInstanceCamData modInstCamData) {
   if (ImGui::BeginCombo("##NodeEventCombo",
     modInstCamData.micNodeUpdateMap.at(mTriggerEvent).c_str())) {
     for (int i = 0; i < static_cast<int>(nodeEvent::NUM); ++i) {
-      const bool isSelected = (static_cast<int>(mTriggerEvent) == i);
-      if (ImGui::Selectable(modInstCamData.micNodeUpdateMap[static_cast<nodeEvent>(i)].c_str(), isSelected)) {
-        mTriggerEvent = static_cast<nodeEvent>(i);
+      const auto event = static_cast<nodeEvent>(i);
+      const auto label = modInstCamData.micNodeUpdateMap.find(event);
+      if (label == modInstCamData.micNodeUpdateMap.end()) continue;
+      const bool isSelected = mTriggerEvent == event;
+      if (ImGui::Selectable(label->second.c_str(), isSelected)) {
+        mTriggerEvent = event;
       }
 
       if (isSelected) {
@@ -118,7 +121,10 @@ std::optional<std::map<std::string, std::string>> EventNode::exportData() {
 }
 
 void EventNode::importData(std::map<std::string, std::string> data) {
-  mTriggerEvent = static_cast<nodeEvent>(std::stoi(data["event-type"]));
+  const int event = std::stoi(data["event-type"]);
+  mTriggerEvent = (event == static_cast<int>(nodeEvent::instanceToInstanceCollision) ||
+                   (event >= static_cast<int>(nodeEvent::interaction) && event < static_cast<int>(nodeEvent::NUM)))
+      ? static_cast<nodeEvent>(event) : nodeEvent::none;
   mEventCooldown = std::stof(data["event-cooldown"]);
   mCooldown = 0.0f;
 }

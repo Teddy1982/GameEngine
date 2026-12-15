@@ -22,7 +22,7 @@ public:
 	void addGameObject(GameObject gameObject);
 
 	std::size_t cloneGameObject(std::uint64_t sourceId, std::size_t count);
-	void createFrame();
+	void createFrame(bool allowEditing);
 
 	std::vector<GameObject> gameObjects;
 

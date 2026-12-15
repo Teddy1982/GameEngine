@@ -287,69 +287,6 @@ void Octree::clear() {
   mRootNode = std::make_shared<OctreeNode>();
 }
 
-std::set<std::pair<int, int>> Octree::findAllIntersections() {
-  std::set<std::pair<int, int>> values;
-  values = findAllIntersections(mRootNode);
-
-  for (auto it = values.begin(); it != values.end(); ) {
-    auto reversePair = std::make_pair((*it).second, (*it).first);
-    if (values.count(reversePair) > 0) {
-      values.erase(it++);
-    } else {
-      ++it;
-    }
-  }
-
-  return values;
-}
-
-std::set<std::pair<int, int>> Octree::findAllIntersections(std::shared_ptr<OctreeNode> node) {
-  std::set<std::pair<int, int>> values;
-
-  for (int i = 0; i < node->instancIds.size(); ++i) {
-    for (int j = 0; j < i; ++j) {
-      if (mInstanceGetBoundingBoxCallbackFunction(node->instancIds.at(i)).intersects(mInstanceGetBoundingBoxCallbackFunction(node->instancIds.at(j)))) {
-        values.insert({node->instancIds[i], node->instancIds[j]});
-      }
-    }
-  }
-
-  if (!isLeaf(node)) {
-    for (const auto& child : node->childs) {
-      for (const auto& value : node->instancIds) {
-        std::set<std::pair<int, int>> childValues;
-        childValues = findIntersectionsInDescendants(child, value);
-        values.insert(childValues.begin(), childValues.end());
-      }
-    }
-    for (const auto& child : node->childs) {
-      std::set<std::pair<int, int>> childValues;
-      childValues = findAllIntersections(child);
-      values.insert(childValues.begin(), childValues.end());
-    }
-  }
-  return values;
-}
-
-std::set<std::pair<int, int>> Octree::findIntersectionsInDescendants(std::shared_ptr<OctreeNode> node, int instanceId) {
-  std::set<std::pair<int, int>> values;
-
-  for (const auto& other : node->instancIds) {
-    if (mInstanceGetBoundingBoxCallbackFunction(instanceId).intersects(mInstanceGetBoundingBoxCallbackFunction(other))) {
-      values.insert({instanceId, other});
-    }
-  }
-
-  if (!isLeaf(node)) {
-    for (const auto& child : node->childs) {
-      std::set<std::pair<int, int>> childValues;
-      childValues = findIntersectionsInDescendants(child, instanceId);
-      values.insert(childValues.begin(), childValues.end());
-    }
-  }
-  return values;
-}
-
 std::vector<BoundingBox3D> Octree::getTreeBoxes() {
   std::vector<BoundingBox3D> values;
   values = getTreeBoxes(mRootNode, mRootBoundingBox);

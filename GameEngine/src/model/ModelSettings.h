@@ -7,6 +7,7 @@
 #include <set>
 
 #include "../vulkan/Enums.h"
+#include "PhysXSettings.h"
 
 struct IdleWalkRunBlending {
   int iwrbIdleClipNr = 0;
@@ -32,8 +33,6 @@ struct ModelSettings {
   std::map<moveDirection, IdleWalkRunBlending> msIWRBlendings{};
   std::set<std::pair<moveState, moveState>> msAllowedStateOrder{};
 
-  std::vector<glm::vec4> msBoundingSphereAdjustments{};
-
   float msForwardSpeedFactor = 4.0f;
 
   std::map<headMoveDirection, int> msHeadMoveClipMappings{};
@@ -46,11 +45,17 @@ struct ModelSettings {
   bool msUseAsNavigationTarget = false;
 
   bool msPreviewMode = false;
+  PhysXSettings isPhysX;
 
-  glm::vec3 mManualAabbMin{ 0.0f };
-  glm::vec3 mManualAabbMax{ 0.0f };
+  glm::vec3 mManualAabbMinPhysX{ -0.5f };
+  glm::vec3 mManualAabbMaxPhysX{ 0.5f };
 
-  glm::vec2 mCapsuleDimensions{ 0.35f, 0.9f};
-  glm::vec3 mCapsuleOffset{ 0.0f, 0.9f, 0.0f};
-  glm::vec2 mCapsuleSegments{ 12, 24 };
+  glm::vec4 BoundingSphereAdjustmentPhysX{ 0.0f, 0.0f, 0.0f, 0.5f };
+
+  glm::vec2 mCapsuleDimensionsPhysX{ 0.35f, 0.9f };
+  glm::vec3 mCapsuleOffsetPhysX{ 0.0f, 0.9f, 0.0f };
+  glm::vec2 mCapsuleSegmentsPhysX{ 12, 24 };
+
+  float massPhysX = 1.0f;
+  std::vector<glm::vec4> msPhysXHitZones; // Local center (XYZ) and radius (W).
 };

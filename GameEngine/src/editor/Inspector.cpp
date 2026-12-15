@@ -51,13 +51,12 @@ bool InspectorWindow::init(VkRenderData& rData) {
     mMatrixDownloadValues.resize(mNumMatrixDownloadValues);
     mUiGenValues.resize(mNumUiGenValues);
     mUiDrawValues.resize(mNumUiDrawValues);
-    mCollisionDebugDrawValues.resize(mNumCollisionDebugDrawValues);
-    mCollisionCheckValues.resize(mNumCollisionCheckValues);
+    mPhysXPreviewValues.resize(mNumPhysXPreviewValues);
+    mPhysXStepValues.resize(mNumPhysXStepValues);
     mNumCollisionsValues.resize(mNumNumCollisionValues);
     mBehaviorManagerValues.resize(mNumBehaviorManagerValues);
     mInteractionValues.resize(mNumInteractionValues);
     mFaceAnimValues.resize(mNumFaceAnimValues);
-    mLevelCollisionCheckValues.resize(mNumLevelCollisionCheckValues);
     mIKValues.resize(mNumIKValues);
     mLevelGroundNeighborUpdateValues.resize(mNumLevelGroundNeighborUpdateValues);
     mPathFindingValues.resize(mNumPathFindingValues);
@@ -125,11 +124,11 @@ void InspectorWindow::createFrameModel() {
         mUiDrawValues.at(mUiDrawOffset) = renderData->rdUIDrawTime;
         mUiDrawOffset = ++mUiDrawOffset % mNumUiDrawValues;
 
-        mCollisionDebugDrawValues.at(mCollisionDebugDrawOffset) = renderData->rdCollisionDebugDrawTime;
-        mCollisionDebugDrawOffset = ++mCollisionDebugDrawOffset % mNumCollisionDebugDrawValues;
+        mPhysXPreviewValues.at(mPhysXPreviewOffset) = renderData->rdPhysXPreviewTime;
+        mPhysXPreviewOffset = ++mPhysXPreviewOffset % mNumPhysXPreviewValues;
 
-        mCollisionCheckValues.at(mCollisionCheckOffset) = renderData->rdCollisionCheckTime;
-        mCollisionCheckOffset = ++mCollisionCheckOffset % mNumCollisionCheckValues;
+        mPhysXStepValues.at(mPhysXStepOffset) = renderData->rdPhysXStepTime;
+        mPhysXStepOffset = ++mPhysXStepOffset % mNumPhysXStepValues;
 
         mNumCollisionsValues.at(mNumCollisionOffset) = renderData->rdNumberOfCollisions;
         mNumCollisionOffset = ++mNumCollisionOffset % mNumNumCollisionValues;
@@ -143,8 +142,6 @@ void InspectorWindow::createFrameModel() {
         mFaceAnimValues.at(mFaceAnimOffset) = renderData->rdFaceAnimTime;
         mFaceAnimOffset = ++mFaceAnimOffset % mNumFaceAnimValues;
 
-        mLevelCollisionCheckValues.at(mLevelCollisionOffset) = renderData->rdLevelCollisionTime;
-        mLevelCollisionOffset = ++mLevelCollisionOffset % mNumLevelCollisionCheckValues;
 
         mIKValues.at(mIkOffset) = renderData->rdIKTime;
         mIkOffset = ++mIkOffset % mNumIKValues;
@@ -213,7 +210,8 @@ void InspectorWindow::createFrameModel() {
 
             ImGui::Text("Instance Matrix Size:  %8.2f %2s", memoryUsage, unit.c_str());
 
-            ImGui::Text("Number of Collisions:  %4li", renderData->rdNumberOfCollisions);
+            ImGui::Text("PhysX Contact Pairs:  %4zu", renderData->rdNumberOfCollisions);
+            ImGui::Text("PhysX Trigger Overlaps: %zu", renderData->rdNumberOfTriggerOverlaps);
             if (ImGui::IsItemHovered()) {
                 ImGui::BeginTooltip();
                 int averageNumCollisions = 0;
@@ -371,40 +369,40 @@ void InspectorWindow::createFrameModel() {
                 ImGui::EndTooltip();
             }
 
-            ImGui::Text("Collision Debug Draw:    %10.4f ms", renderData->rdCollisionDebugDrawTime);
+            ImGui::Text("PhysX Preview Draw:    %10.4f ms", renderData->rdPhysXPreviewTime);
 
             if (ImGui::IsItemHovered()) {
                 ImGui::BeginTooltip();
-                float averageCollisionDebugDraw = 0.0f;
-                for (const auto value : mCollisionDebugDrawValues) {
-                    averageCollisionDebugDraw += value;
+                float averagePhysXPreview = 0.0f;
+                for (const auto value : mPhysXPreviewValues) {
+                    averagePhysXPreview += value;
                 }
-                averageCollisionDebugDraw /= static_cast<float>(mNumCollisionDebugDrawValues);
-                std::string collisionDebugOverlay = "now:     " + std::to_string(renderData->rdCollisionDebugDrawTime) +
-                    " ms\n30s avg: " + std::to_string(averageCollisionDebugDraw) + " ms";
-                ImGui::Text("Collision Debug Draw");
+                averagePhysXPreview /= static_cast<float>(mNumPhysXPreviewValues);
+                std::string collisionDebugOverlay = "now:     " + std::to_string(renderData->rdPhysXPreviewTime) +
+                    " ms\n30s avg: " + std::to_string(averagePhysXPreview) + " ms";
+                ImGui::Text("PhysX Preview Draw");
                 ImGui::SameLine();
-                ImGui::PlotLines("##CollisionDebugDrawTimes", mCollisionDebugDrawValues.data(),
-                    mCollisionDebugDrawValues.size(), mCollisionDebugDrawOffset,
+                ImGui::PlotLines("##PhysXPreviewTimes", mPhysXPreviewValues.data(),
+                    mPhysXPreviewValues.size(), mPhysXPreviewOffset,
                     collisionDebugOverlay.c_str(), 0.0f, std::numeric_limits<float>::max(), ImVec2(0, 80));
                 ImGui::EndTooltip();
             }
 
-            ImGui::Text("Collision Check Time:    %10.4f ms", renderData->rdCollisionCheckTime);
+            ImGui::Text("PhysX Step Time:    %10.4f ms", renderData->rdPhysXStepTime);
 
             if (ImGui::IsItemHovered()) {
                 ImGui::BeginTooltip();
-                float averageCollisionCheck = 0.0f;
-                for (const auto value : mCollisionCheckValues) {
-                    averageCollisionCheck += value;
+                float averagePhysXStep = 0.0f;
+                for (const auto value : mPhysXStepValues) {
+                    averagePhysXStep += value;
                 }
-                averageCollisionCheck /= static_cast<float>(mNumCollisionCheckValues);
-                std::string collisionCheckOverlay = "now:     " + std::to_string(renderData->rdCollisionCheckTime) +
-                    " ms\n30s avg: " + std::to_string(averageCollisionCheck) + " ms";
-                ImGui::Text("Collision Check");
+                averagePhysXStep /= static_cast<float>(mNumPhysXStepValues);
+                std::string collisionCheckOverlay = "now:     " + std::to_string(renderData->rdPhysXStepTime) +
+                    " ms\n30s avg: " + std::to_string(averagePhysXStep) + " ms";
+                ImGui::Text("PhysX Step");
                 ImGui::SameLine();
-                ImGui::PlotLines("##CollisionCheckTimes", mCollisionCheckValues.data(),
-                    mCollisionCheckValues.size(), mCollisionCheckOffset,
+                ImGui::PlotLines("##PhysXStepTimes", mPhysXStepValues.data(),
+                    mPhysXStepValues.size(), mPhysXStepOffset,
                     collisionCheckOverlay.c_str(), 0.0f, std::numeric_limits<float>::max(), ImVec2(0, 80));
                 ImGui::EndTooltip();
             }
@@ -463,25 +461,6 @@ void InspectorWindow::createFrameModel() {
                 ImGui::EndTooltip();
             }
 
-            ImGui::Text("Level Collision Check:   %10.4f ms", renderData->rdLevelCollisionTime);
-
-            if (ImGui::IsItemHovered()) {
-                ImGui::BeginTooltip();
-                float averageLevelCollisionCheck = 0.0f;
-                for (const auto value : mLevelCollisionCheckValues) {
-                    averageLevelCollisionCheck += value;
-                }
-                averageLevelCollisionCheck /= static_cast<float>(mNumLevelCollisionCheckValues);
-                std::string levelCollisionCheckOverlay = "now:     " + std::to_string(renderData->rdLevelCollisionTime) +
-                    " ms\n30s avg: " + std::to_string(averageLevelCollisionCheck) + " ms";
-                ImGui::Text("Level Collision Check");
-                ImGui::SameLine();
-                ImGui::PlotLines("##LevelCollisionCheck", mLevelCollisionCheckValues.data(),
-                    mLevelCollisionCheckValues.size(), mLevelCollisionOffset,
-                    levelCollisionCheckOverlay.c_str(), 0.0f, std::numeric_limits<float>::max(), ImVec2(0, 80));
-                ImGui::EndTooltip();
-            }
-
             ImGui::Text("Inverse Kinematics:      %10.4f ms", renderData->rdIKTime);
 
             if (ImGui::IsItemHovered()) {
@@ -509,7 +488,7 @@ void InspectorWindow::createFrameModel() {
                 for (const auto value : mLevelGroundNeighborUpdateValues) {
                     averageNeighborUpdate += value;
                 }
-                averageNeighborUpdate /= static_cast<float>(mNumLevelCollisionCheckValues);
+                averageNeighborUpdate /= static_cast<float>(mLevelGroundNeighborUpdateValues.size());
                 std::string neighborUpdateOverlay = "now:     " + std::to_string(renderData->rdLevelGroundNeighborUpdateTime) +
                     " ms\n30s avg: " + std::to_string(averageNeighborUpdate) + " ms";
                 ImGui::Text("Ground Neighbor Update");
@@ -1993,170 +1972,110 @@ void InspectorWindow::createFrameModel() {
             }
         }
 
-        if (ImGui::CollapsingHeader("Model AABB")) {
-            ImGui::Text("AABB-Borders:");
-
-            glm::vec3& aabbMin = modInstCamData->micModelList.at(modInstCamData->micSelectedModel)->getModelSettings().mManualAabbMin;
-            glm::vec3& aabbMax = modInstCamData->micModelList.at(modInstCamData->micSelectedModel)->getModelSettings().mManualAabbMax;
-
-            bool aabbChanged = false;
-
-            aabbChanged |= InputFloatWithArrows("Min X", &aabbMin.x, 0.5f);
-            ImGui::SameLine();
-
-            aabbChanged |= InputFloatWithArrows("Max X", &aabbMax.x, 0.5f);
-            aabbChanged |= InputFloatWithArrows("Min Y", &aabbMin.y, 0.5f);
-
-            ImGui::SameLine();
-            aabbChanged |= InputFloatWithArrows("Max Y", &aabbMax.y, 0.5f);
-            aabbChanged |= InputFloatWithArrows("Min Z", &aabbMin.z, 0.5f);
-            ImGui::SameLine();
-            aabbChanged |= InputFloatWithArrows("Max Z", &aabbMax.z, 0.5f);
-
-            ImGui::Text("Total Min X: %f", modInstCamData->micModelList.at(modInstCamData->micSelectedModel)->getAnimatedAABB(modInstCamData->micAssimpInstances.at(modInstCamData->micSelectedInstance)->getInstanceSettings()).getMinPos().x);
-            ImGui::SameLine(213.0f);
-            ImGui::Text("Total Max X: %f", modInstCamData->micModelList.at(modInstCamData->micSelectedModel)->getAnimatedAABB(modInstCamData->micAssimpInstances.at(modInstCamData->micSelectedInstance)->getInstanceSettings()).getMaxPos().x);
-            ImGui::Text("Total Min Y: %f", modInstCamData->micModelList.at(modInstCamData->micSelectedModel)->getAnimatedAABB(modInstCamData->micAssimpInstances.at(modInstCamData->micSelectedInstance)->getInstanceSettings()).getMinPos().y);
-            ImGui::SameLine(213.0f);
-            ImGui::Text("Total Max Y: %f", modInstCamData->micModelList.at(modInstCamData->micSelectedModel)->getAnimatedAABB(modInstCamData->micAssimpInstances.at(modInstCamData->micSelectedInstance)->getInstanceSettings()).getMaxPos().y);
-            ImGui::Text("Total Min Z: %f", modInstCamData->micModelList.at(modInstCamData->micSelectedModel)->getAnimatedAABB(modInstCamData->micAssimpInstances.at(modInstCamData->micSelectedInstance)->getInstanceSettings()).getMinPos().z);
-            ImGui::SameLine(213.0f);
-            ImGui::Text("Total Max Z: %f", modInstCamData->micModelList.at(modInstCamData->micSelectedModel)->getAnimatedAABB(modInstCamData->micAssimpInstances.at(modInstCamData->micSelectedInstance)->getInstanceSettings()).getMaxPos().z);
-
-            int selected = modInstCamData->micSelectedModel;
-            auto& instances = modInstCamData->micModelList;
-
-            if (selected >= 0 && static_cast<size_t>(selected) < instances.size() && instances[selected])
-            {
-                if (renderData->rdDrawCollisionAABBs == collisionDebugDraw::none) {
-                    renderData->rdDrawCollisionAABBs = collisionDebugDraw::selected;
-                }
-                instances[selected]->setManualAABB(aabbMin, aabbMax);
+#ifdef GAMEENGINE_PHYSX
+        const int physicsSelection = gameObjectHierarchy.selectedIndex;
+        const auto physicsInstance = physicsSelection >= 0 &&
+            static_cast<size_t>(physicsSelection) < gameObjectHierarchy.gameObjects.size()
+            ? gameObjectHierarchy.gameObjects[physicsSelection].instance : nullptr;
+        const auto physicsModel = physicsInstance ? physicsInstance->getModel() : nullptr;
+        if (physicsModel && ImGui::CollapsingHeader("Model PhysX")) {
+            ImGui::PushID(physicsModel.get());
+            auto modelSettings = physicsModel->getModelSettings();
+            auto& settings = modelSettings.isPhysX;
+            constexpr const char* bodies[] = {"None", "Static", "Dynamic Rigid Body", "Kinematic Rigid Body"};
+            int body = static_cast<int>(settings.type);
+            bool changed = ImGui::Checkbox("Enable PhysX", &settings.enabled);
+            ImGui::BeginDisabled(!settings.enabled);
+            constexpr const char* roles[] = {"Simulation", "Scene Query", "Trigger"};
+            int role = static_cast<int>(settings.role);
+            changed |= ImGui::Combo("Shape Role", &role, roles, IM_ARRAYSIZE(roles));
+            settings.role = static_cast<PhysicsShapeRole>(role);
+            constexpr const char* colliders[] = {"Capsule", "Oriented Box"};
+            int collider = settings.collider == PhysicsCollider::box ? 1 : 0;
+            changed |= ImGui::Combo("Collider", &collider, colliders, IM_ARRAYSIZE(colliders));
+            settings.collider = collider == 1 ? PhysicsCollider::box : PhysicsCollider::capsule;
+            if (settings.role != PhysicsShapeRole::sceneQuery) {
+                changed |= ImGui::Checkbox(settings.role == PhysicsShapeRole::trigger ?
+                    "Detect Level Overlaps" : "Collide with Level", &settings.collideWithLevel);
             }
-
-            ImGui::Text("");
-        }
-
-        if (ImGui::CollapsingHeader("Model Bounding Sphere Adjustment")) {
-            size_t numberOfInstances = modInstCamData->micAssimpInstances.size() - 1;
-
-            InstanceSettings settings;
-            ModelSettings modSettings;
-
-            static std::vector<std::string> nodeNames;
-            static int selectedNode = 0;
-            static float adjustmentValue = 1.0f;
-            static glm::vec3 positionOffset = glm::vec3(0.0f);
-
-            ImGui::BeginDisabled(selectedNode == -1);
-
-            if (numberOfInstances > 0 && gameObjectHierarchy.selectedIndex != -1) {
-                mCurrentInstance = gameObjectHierarchy.gameObjects.at(gameObjectHierarchy.selectedIndex).instance;
-                mCurrentModel = mCurrentInstance->getModel();
-                settings = mCurrentInstance->getInstanceSettings();
-                modSettings = mCurrentModel->getModelSettings();
-
-                nodeNames = mCurrentModel->getBoneNameList();
-                //selectedNode = 0;
-
-                if (mCurrentInstance != modInstCamData->micAssimpInstances.at(modInstCamData->micSelectedInstance)) {
-                    mCurrentInstance = modInstCamData->micAssimpInstances.at(modInstCamData->micSelectedInstance);
-                    mCurrentModel = mCurrentInstance->getModel();
-                    settings = mCurrentInstance->getInstanceSettings();
-                    modSettings = mCurrentModel->getModelSettings();
-
-                    nodeNames = mCurrentModel->getBoneNameList();
-
-                    if (selectedNode >= modSettings.msBoundingSphereAdjustments.size()) {
-                        selectedNode = modSettings.msBoundingSphereAdjustments.size() - 1;
-                    }
+            if (settings.role == PhysicsShapeRole::simulation) {
+                changed |= ImGui::Combo("Rigid Body", &body, bodies, IM_ARRAYSIZE(bodies));
+                settings.type = static_cast<PhysicsBodyType>(body);
+                if (settings.type == PhysicsBodyType::dynamicBody) {
+                    changed |= ImGui::DragFloat("Mass (kg)", &modelSettings.massPhysX,
+                        0.1f, 0.001f, 100000.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
                 }
-
-                if (selectedNode != -1) {
-                    renderData->rdDrawBoundingSpheres = collisionDebugDraw::editing;
-                    renderData->rdEditedSphereIndex = static_cast<uint32_t>(selectedNode);
-
-                    glm::vec4 value = modSettings.msBoundingSphereAdjustments.at(selectedNode);
-                    adjustmentValue = value.w;
-                    positionOffset = glm::vec3(value.x, value.y, value.z);
-
-                    if (!modInstCamData->micModelList.at(modInstCamData->micSelectedModel)->getBoneNameList().empty()) {
-                        ImGui::AlignTextToFramePadding();
-                        ImGui::Text("Node:    ");
-                        ImGui::SameLine();
-                        ImGui::PushItemWidth(150.0f);
-                        if (ImGui::BeginCombo("##NodeListCombo",
-                            nodeNames.at(selectedNode).c_str())) {
-                            for (int i = 0; i < nodeNames.size(); ++i) {
-                                const bool isSelected = (selectedNode == i);
-                                if (ImGui::Selectable(nodeNames.at(i).c_str(), isSelected)) {
-                                    selectedNode = i;
-
-                                    glm::vec4 value = modSettings.msBoundingSphereAdjustments.at(selectedNode);
-                                    adjustmentValue = value.w;
-                                    positionOffset = glm::vec3(value.x, value.y, value.z);
-                                }
-
-                                if (isSelected) {
-                                    ImGui::SetItemDefaultFocus();
-                                }
-                            }
-                            ImGui::EndCombo();
-                        }
-                        ImGui::PopItemWidth();
-
-                        ImGui::AlignTextToFramePadding();
-                        ImGui::Text("Scaling: ");
-                        ImGui::SameLine();
-                        ImGui::SliderFloat("##SphereScale", &adjustmentValue,
-                            0.01f, 10.0f, "%.4f", flags);
-
-                        ImGui::AlignTextToFramePadding();
-                        ImGui::Text("Position:");
-                        ImGui::SameLine();
-                        ImGui::SliderFloat3("##SphereOffset", glm::value_ptr(positionOffset), -1.0f, 1.0f, "%.3f", flags);
-
-                        modSettings.msBoundingSphereAdjustments.at(selectedNode) = glm::vec4(positionOffset, adjustmentValue);
-                    }
-                }
-
-                mCurrentModel->setModelSettings(modSettings);
             }
-
             ImGui::EndDisabled();
-        }
 
-        if (ImGui::CollapsingHeader("Model Capsule")) {
-            renderData->rdDrawBoundingCapsules = collisionDebugDraw::capsule;
-            auto model = modInstCamData->micModelList.at(modInstCamData->micSelectedModel);
+            ImGui::Separator();
 
-            glm::vec2 radii = model->getCapsuleDimensions();
-            glm::vec3 offset = model->getCapsuleOffset();
-            glm::ivec2 segments = model->getCapsuleSegments();
-
-            bool changed = false;
-
-            ImGui::Text("Radii");
-            changed |= InputFloatWithArrows("Radius", &radii.x, 0.5f);
-            changed |= InputFloatWithArrows("CylinderHeight", &radii.y, 0.5f);
-
-            ImGui::Text("Center-Offset");
-            changed |= InputFloatWithArrows("Offset X", &offset.x, 0.5f);
-            changed |= InputFloatWithArrows("Offset Y", &offset.y, 0.5f);
-            changed |= InputFloatWithArrows("Offset Z", &offset.z, 0.5f);
-
-            ImGui::Text("Segments");
-            changed |= InputIntWithArrows("HemisphereSegment", &segments.x, 1);
-            changed |= InputIntWithArrows("LongitudeSegment", &segments.y, 1);
-
-            radii = glm::max(radii, glm::vec2(0.01f));
-
-            if (changed) {
-                model->setCapsuleDimensions(radii);
-                model->setCapsuleOffset(offset);
-                model->setCapsuleSegments(segments);
+            if (ImGui::TreeNode("Box Settings")) {
+                auto& low = modelSettings.mManualAabbMinPhysX;
+                auto& high = modelSettings.mManualAabbMaxPhysX;
+                changed |= InputFloatWithArrows("Min X", &low.x, 0.5f);
+                ImGui::SameLine();
+                changed |= InputFloatWithArrows("Max X", &high.x, 0.5f);
+                changed |= InputFloatWithArrows("Min Y", &low.y, 0.5f);
+                ImGui::SameLine();
+                changed |= InputFloatWithArrows("Max Y", &high.y, 0.5f);
+                changed |= InputFloatWithArrows("Min Z", &low.z, 0.5f);
+                ImGui::SameLine();
+                changed |= InputFloatWithArrows("Max Z", &high.z, 0.5f);
+                ImGui::TreePop();
             }
+            if (ImGui::TreeNode("Sphere Settings")) {
+                auto& adjustment = modelSettings.BoundingSphereAdjustmentPhysX;
+                changed |= ImGui::DragFloat("Radius", &adjustment.w, 0.01f, 0.001f, 1000.0f,
+                                            "%.3f", ImGuiSliderFlags_AlwaysClamp);
+                changed |= ImGui::DragFloat3("Center Offset", glm::value_ptr(adjustment), 0.01f);
+                ImGui::TreePop();
+            }
+            if (ImGui::TreeNode("Capsule Settings")) {
+                auto& dimensions = modelSettings.mCapsuleDimensionsPhysX;
+                auto& offset = modelSettings.mCapsuleOffsetPhysX;
+                glm::ivec2 segments(modelSettings.mCapsuleSegmentsPhysX);
+                changed |= InputFloatWithArrows("Radius", &dimensions.x, 0.5f);
+                changed |= InputFloatWithArrows("Cylinder Height", &dimensions.y, 0.5f);
+                changed |= InputFloatWithArrows("Offset X", &offset.x, 0.5f);
+                changed |= InputFloatWithArrows("Offset Y", &offset.y, 0.5f);
+                changed |= InputFloatWithArrows("Offset Z", &offset.z, 0.5f);
+                changed |= InputIntWithArrows("Hemisphere Segments", &segments.x, 1);
+                changed |= InputIntWithArrows("Longitude Segments", &segments.y, 1);
+                dimensions = glm::max(dimensions, glm::vec2(0.001f));
+                modelSettings.mCapsuleSegmentsPhysX = glm::clamp(segments, glm::ivec2(1, 3), glm::ivec2(32, 64));
+                ImGui::TreePop();
+            }
+            if (ImGui::TreeNode("Hit Zones")) {
+                auto& zones = modelSettings.msPhysXHitZones;
+                if (ImGui::Button("Add Sphere")) {
+                    zones.emplace_back(0.0f, 0.0f, 0.0f, 0.25f);
+                    changed = true;
+                }
+                for (std::size_t i = 0; i < zones.size(); ++i) {
+                    ImGui::PushID(static_cast<int>(i));
+                    ImGui::Text("Sphere %zu", i + 1);
+                    ImGui::SameLine();
+                    const bool remove = ImGui::SmallButton("Remove");
+                    changed |= ImGui::DragFloat3("Center Offset", glm::value_ptr(zones[i]), 0.01f);
+                    changed |= ImGui::DragFloat("Radius", &zones[i].w, 0.01f, 0.001f, 1000.0f,
+                                                "%.3f", ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::PopID();
+                    if (remove) {
+                        zones.erase(zones.begin() + i);
+                        changed = true;
+                        break;
+                    }
+                }
+                ImGui::TreePop();
+            }
+            if (changed) {
+                physicsModel->setModelSettings(modelSettings);
+                modInstCamData->micSetConfigDirtyCallbackFunction(true);
+            }
+            ImGui::PopID();
         }
+#endif
 
         if (ImGui::CollapsingHeader("Model Feet Inverse Kinematics")) {
             size_t numberOfInstances = modInstCamData->micAssimpInstances.size() - 1;

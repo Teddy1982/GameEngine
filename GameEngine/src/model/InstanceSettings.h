@@ -19,7 +19,7 @@ struct InstanceSettings {
   glm::vec3 isWorldRotation = glm::vec3(0.0f);
   float isScale = 1.0f;
   bool isSwapYZAxis = false;
-
+  
   unsigned int isFirstAnimClipNr = 0;
   unsigned int isSecondAnimClipNr = 0;
   float isFirstClipAnimPlayTimePos = 0.0f;
@@ -46,7 +46,6 @@ struct InstanceSettings {
   float isFaceAnimWeight = 0.0f;
 
   bool isInstanceOnGround = false;
-  std::vector<MeshTriangle> isCollidingTriangles{};
   int isCurrentGroundTriangleIndex = -1;
   std::vector<int> isNeighborGroundTriangles{};
 

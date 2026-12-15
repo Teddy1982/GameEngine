@@ -85,8 +85,6 @@ struct ModelInstanceCamData {
 
   instanceGetPositionsCallback micInstanceGetPositionsCallbackFunction;
 
-  octreeQueryBBoxCallback micOctreeQueryBBoxCallbackFunction;
-  octreeFindAllIntersectionsCallback micOctreeFindAllIntersectionsCallbackFunction;
   octreeGetBoxesCallback micOctreeGetBoxesCallbackFunction;
 
   worldGetBoundariesCallback micWorldGetBoundariesCallbackFunction;

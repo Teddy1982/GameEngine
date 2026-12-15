@@ -89,17 +89,26 @@ std::size_t GameObjectHierarchy::cloneGameObject(
     return createdCount;
 }
 
-void GameObjectHierarchy::createFrame() {
+void GameObjectHierarchy::createFrame(bool allowEditing) {
     static char renameBuffer[128] = "";
 
     // Auswahl und Umbenennen an stabile IDs binden.
-    static std::uint64_t selectedId = 0;
     static std::uint64_t renameId = 0;
-
-    if (selectedIndex == -1) {
-        selectedId = 0;
+    std::uint64_t selectedId = selectedIndex >= 0 &&
+        static_cast<std::size_t>(selectedIndex) < gameObjects.size()
+        ? gameObjects[selectedIndex].id : 0;
+    if (!allowEditing && modInstCamData) {
+        const auto& instances = modInstCamData->micAssimpInstances;
+        const int index = modInstCamData->micSelectedInstance;
+        const auto controlled = index > 0 && static_cast<std::size_t>(index) < instances.size()
+            ? instances[index] : nullptr;
+        const auto object = std::find_if(gameObjects.begin(), gameObjects.end(), [&](const GameObject& entry) {
+            return controlled && entry.instance == controlled;
+        });
+        selectedId = object == gameObjects.end() ? 0 : object->id;
     }
 
+    bool selectionChanged = false;
     bool openRenamePopup = false;
 
     std::uint64_t pendingDeleteId = 0;
@@ -140,22 +149,16 @@ void GameObjectHierarchy::createFrame() {
             );
         };
 
-    auto selectObject = [&](const GameObject& object) {
-        selectedId = object.id;
-
-        inspectorWindow.setData(object.name, object.fileType);
-
-        if (modInstCamData) {
-            modInstCamData->micSelectedInstance =
-                findInstanceIndex(object);
-        }
-        };
-
     ImGui::Begin("Hierarchy");
     ImGui::BeginChild("##HierarchyChild");
 
-    ImGui::Text("Gameobjects");
+    ImGui::TextUnformatted("GameObjects");
     ImGui::Separator();
+    if (!allowEditing && modInstCamData &&
+        ImGui::Selectable("No controlled instance", modInstCamData->micSelectedInstance <= 0)) {
+        selectedId = 0;
+        selectionChanged = true;
+    }
 
     for (std::size_t i = 0; i < gameObjects.size(); ++i) {
         const auto& object = gameObjects[i];
@@ -167,15 +170,15 @@ void GameObjectHierarchy::createFrame() {
         if (ImGui::Selectable(
             label.c_str(),
             selectedId == object.id)) {
-            selectedIndex = i;
+            selectedId = object.id;
+            selectionChanged = true;
         }
 
-        if (isHighlighting && selectedIndex == i) {
-            selectObject(object);
+        if (selectedId == object.id) {
+            inspectorWindow.setData(object.name, object.fileType);
         }
-        else {
-            modInstCamData->micSelectedInstance = -1;
-        }
+
+        if (!allowEditing) continue;
 
         if (ImGui::BeginDragDropSource()) {
             const std::uint64_t sourceId = object.id;
@@ -211,7 +214,8 @@ void GameObjectHierarchy::createFrame() {
         }
 
         if (ImGui::BeginPopupContextItem()) {
-            selectObject(object);
+            selectedId = object.id;
+            inspectorWindow.setData(object.name, object.fileType);
 
             if (ImGui::MenuItem("Umbenennen")) {
                 std::snprintf(
@@ -301,7 +305,7 @@ void GameObjectHierarchy::createFrame() {
                         const auto selectedObject = std::find_if(
                             gameObjects.begin(),
                             gameObjects.end(),
-                            [](const GameObject& gameObject) {
+                            [selectedId](const GameObject& gameObject) {
                                 return gameObject.id == selectedId;
                             }
                         );
@@ -366,20 +370,20 @@ void GameObjectHierarchy::createFrame() {
     }
 
     // Renderer-Auswahl nach Änderungen am Instanzvektor nachführen.
-    if (modInstCamData) {
-        const auto selected = findObject(selectedId);
-
+    const auto selected = findObject(selectedId);
+    selectedIndex = selected == gameObjects.end()
+        ? -1
+        : static_cast<int>(selected - gameObjects.begin());
+    if (modInstCamData && (allowEditing || selectionChanged)) {
         modInstCamData->micSelectedInstance =
-            (isHighlighting && selected != gameObjects.end())
-            ? findInstanceIndex(*selected)
-            : -1;
+            selected != gameObjects.end() ? std::max(0, findInstanceIndex(*selected)) : 0;
     }
 
     if (openRenamePopup) {
         ImGui::OpenPopup("Umbenennen");
     }
 
-    if (ImGui::BeginPopupModal(
+    if (allowEditing && ImGui::BeginPopupModal(
         "Umbenennen",
         nullptr,
         ImGuiWindowFlags_AlwaysAutoResize)) {

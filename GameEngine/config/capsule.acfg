@@ -5,9 +5,8 @@ settings:
   selected-model: 1
   selected-instance: 1
   selected-camera: 1
-  selected-level: 1
+  selected-level: -1
   highlight-selection: false
-  collision-enabled: 0
   interaction-enabled: false
   interaction-min-range: 1.5
   interaction-max-range: 10
@@ -45,56 +44,54 @@ cameras:
     camera-projection: 0
     field-of-view: 100
   - camera-name: FreeCam1
-    position: [-5.854169, -4.7532787, 26.211838]
-    view-azimuth: 49.499214
-    view-elevation: 44.599945
-    camera-type: 2
+    position: [14.555425, 13.816458, 6.9426236]
+    view-azimuth: 267.90247
+    view-elevation: -32.400223
+    camera-type: 3
     camera-projection: 0
-    field-of-view: 40
-    3rd-person-view-distance: 15
-    3rd-person-height-offset: 5
+    field-of-view: 75
 
 models:
   - model-name: Voxel.glb
     model-file: ./projects/demo/Assets/Models/voxel/Voxel.glb
     is-nav-target: false
-    bounding-sphere-adjustments:
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
+    physx:
+      body: 2
+      box-min:
+        - -1.5
+        - 0
+        - -1.5
+      box-max:
+        - 1.5
+        - 5
+        - 1.5
+      sphere:
+        - 0
+        - 0.52
+        - 0
+        - 0.5
+      capsule-dimensions:
+        - 1.6499995
+        - 2.2999988
+      capsule-offset:
+        - 0
+        - 2.8499982
+        - 0
+      capsule-segments:
+        - 12
+        - 24
+      mass: 10
+      hit-zones:
+        []
     forward-speed-factor: 4
-    capsule-dimensions: [1.85, 1.9000001]
-    capsule-offset: [0, 3, 0]
-    capsule-segments: [12, 24]
 
 node-trees:
   []
 
 instances:
   - model-file: Voxel.glb
-    position: [2.2671764, 0.7790068, 19.275362]
-    rotation: [0, 5.096408, 0]
+    position: [1.8990229, 0.7790068, 7.406165]
+    rotation: [0, 88.948166, 0]
     scale: 0.3231
     swap-axes: false
     1st-anim-clip-number: 0

@@ -9,6 +9,7 @@
 class LinePipeline {
   public:
     static bool init(VkRenderData &renderData, VkPipelineLayout& pipelineLayout, VkPipeline& pipeline,
-      VkRenderPass renderpass, std::string vertexShaderFilename, std::string fragmentShaderFilename);
+      VkRenderPass renderpass, std::string vertexShaderFilename, std::string fragmentShaderFilename, bool depthTest = true,
+      bool surfaceOverlay = false);
     static void cleanup(VkRenderData &renderData, VkPipeline &pipeline);
 };

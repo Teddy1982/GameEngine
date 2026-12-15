@@ -43,6 +43,8 @@ class Camera {
     std::shared_ptr<AssimpInstance> getInstanceToFollow();
     void setInstanceToFollow(std::shared_ptr<AssimpInstance> instance);
     void clearInstanceToFollow();
+    void setRuntimeFollowTarget(const std::shared_ptr<AssimpInstance>& instance);
+    std::shared_ptr<AssimpInstance> getActiveFollowTarget();
     std::vector<std::string> getBoneNames();
     void setBoneMatrix(glm::mat4 matrix);
 
@@ -58,6 +60,7 @@ private:
     void updateCameraPosition(VkRenderData& renderData, const float deltaTime);
 
     CameraSettings mCamSettings{};
+    std::weak_ptr<AssimpInstance> mRuntimeFollowTarget;
 
     /* world up is positive Y */
     const glm::vec3 mWorldUpVector = glm::vec3(0.0f, 1.0f, 0.0f);

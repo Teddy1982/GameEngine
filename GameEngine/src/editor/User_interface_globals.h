@@ -1,9 +1,10 @@
 #pragma once
 
-#include "../Editor/GameObjectHierarchy.h"
-#include "../Editor/Inspector.h"
-#include "../Editor/Project.h"
-#include "../editor/LevelHierarchy.h"
+#include "GameObjectHierarchy.h"
+#include "Inspector.h"
+#include "Project.h"
+#include "LevelHierarchy.h"
+#include "../vulkan/UserInterface.h"
 #include "../tools/Controls.h"
 
 extern Controls gControls;
@@ -15,3 +16,4 @@ extern GameObjectHierarchy gameObjectHierarchy;
 extern InspectorWindow inspectorWindow;
 extern ProjectWindow projectWindow;
 extern LevelHierarchy levelHierarchy;
+extern UserInterface userInterface;

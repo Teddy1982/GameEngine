@@ -22,7 +22,6 @@ class Octree {
     void update(int instanceId);
 
     std::set<int> query(BoundingBox3D box);
-    std::set<std::pair<int, int>> findAllIntersections();
 
     std::vector<BoundingBox3D> getTreeBoxes();
 
@@ -55,8 +54,6 @@ class Octree {
 
     std::vector<int> query(std::shared_ptr<OctreeNode> node, BoundingBox3D box, BoundingBox3D queryBox);
 
-    std::set<std::pair<int, int>> findAllIntersections(std::shared_ptr<OctreeNode> node);
-    std::set<std::pair<int, int>> findIntersectionsInDescendants(std::shared_ptr<OctreeNode> node, int instanceId);
 
     std::vector<BoundingBox3D> getTreeBoxes(std::shared_ptr<OctreeNode> node, BoundingBox3D box);
 };

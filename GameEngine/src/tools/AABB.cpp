@@ -2,9 +2,6 @@
 #include "AABB.h"
 
 AABB::AABB() {
-  mAabbMesh = std::make_shared<VkLineMesh>();
-  mAabbMesh->vertices.resize(24);
-
   clear();
 }
 
@@ -28,11 +25,11 @@ void AABB::addPoint(glm::vec3 point) {
   mMaxPos.z = std::max(mMaxPos.z, point.z);
 }
 
-glm::vec3 AABB::getMinPos() {
+glm::vec3 AABB::getMinPos() const {
   return mMinPos;
 }
 
-glm::vec3 AABB::getMaxPos() {
+glm::vec3 AABB::getMaxPos() const {
   return mMaxPos;
 }
 
@@ -54,6 +51,10 @@ void AABB::setExtents(glm::vec3 minPos, glm::vec3 maxPos) {
 }
 
 std::shared_ptr<VkLineMesh> AABB::getAABBLines(glm::vec3 color) {
+  if (!mAabbMesh) {
+    mAabbMesh = std::make_shared<VkLineMesh>();
+    mAabbMesh->vertices.resize(24);
+  }
   mAabbMesh->vertices.at(0) = {{mMinPos.x, mMinPos.y, mMinPos.z}, color};
   mAabbMesh->vertices.at(1) = {{mMaxPos.x, mMinPos.y, mMinPos.z}, color};
 

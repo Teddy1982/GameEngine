@@ -22,8 +22,9 @@ void Camera::updateCamera(VkRenderData& renderData, float deltaTime) {
     return;
   }
 
+  const auto followTarget = getActiveFollowTarget();
   /* default handling is free camera if nothing has been locked  */
-  if (mCamSettings.csCamType == cameraType::thirdPerson_editMode || !mCamSettings.csInstanceToFollow.lock()) {
+  if (mCamSettings.csCamType == cameraType::thirdPerson_editMode || !followTarget) {
     updateCameraView(renderData, deltaTime);
     updateCameraPosition(renderData, deltaTime);
     return;
@@ -57,12 +58,7 @@ void Camera::updateCamera(VkRenderData& renderData, float deltaTime) {
       break;
     case cameraType::thirdPerson:
     {
-        const auto instance = mCamSettings.csInstanceToFollow.lock();
-        if (!instance) {
-            break;
-        }
-
-        const InstanceSettings settings = instance->getInstanceSettings();
+        const InstanceSettings settings = followTarget->getInstanceSettings();
 
         // Blickziel folgt der Position der Person.
         const glm::vec3 target =
@@ -90,10 +86,7 @@ void Camera::updateCamera(VkRenderData& renderData, float deltaTime) {
       break;
     case cameraType::stationaryFollowing:
       {
-        std::shared_ptr<AssimpInstance> instance = mCamSettings.csInstanceToFollow.lock();
-        InstanceSettings instSettings = instance->getInstanceSettings();
-
-        glm::vec3 viewDirection = instance->getWorldPosition() - mCamSettings.csWorldPosition + glm::vec3(0.0f, mCamSettings.csFollowCamHeightOffset, 0.0f);
+        glm::vec3 viewDirection = followTarget->getWorldPosition() - mCamSettings.csWorldPosition + glm::vec3(0.0f, mCamSettings.csFollowCamHeightOffset, 0.0f);
 
         mCamSettings.csViewElevation = 90.0f - glm::degrees(std::acos(glm::dot(glm::normalize(viewDirection), mWorldUpVector)));
 
@@ -237,6 +230,15 @@ void Camera::setInstanceToFollow(std::shared_ptr<AssimpInstance> instance) {
         // Entspricht der Winkelberechnung aus deinem bisherigen Code.
         mCamSettings.csViewAzimuth = 180.0f - settings.isWorldRotation.y;
     }
+}
+
+void Camera::setRuntimeFollowTarget(const std::shared_ptr<AssimpInstance>& instance) {
+  mRuntimeFollowTarget = instance;
+}
+
+std::shared_ptr<AssimpInstance> Camera::getActiveFollowTarget() {
+  if (const auto instance = mRuntimeFollowTarget.lock()) return instance;
+  return getInstanceToFollow();
 }
 
 void Camera::clearInstanceToFollow() {

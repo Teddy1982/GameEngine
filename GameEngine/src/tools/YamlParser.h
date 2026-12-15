@@ -38,7 +38,6 @@ class YamlParser {
     float getCameraElevation();
     float getCameraAzimuth();
 
-    collisionChecks getCollisionChecksEnabled();
     bool getInteractionEnabled();
     float getInteractionFOV();
     float getInteractionMinRange();

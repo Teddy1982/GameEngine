@@ -7,7 +7,6 @@ settings:
   selected-camera: 0
   selected-level: 0
   highlight-selection: false
-  collision-enabled: 0
   interaction-enabled: false
   interaction-min-range: 1.5
   interaction-max-range: 10
@@ -41,34 +40,7 @@ models:
   - model-name: Voxel.glb
     model-file: ./projects/demo/Assets/Models/voxel/Voxel.glb
     is-nav-target: false
-    bounding-sphere-adjustments:
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
-      - [0, 0, 0, 1]
     forward-speed-factor: 4
-    aabb-min: [-0.5, 1.5, -1]
-    aabb-max: [0.5, 3.5, 1]
     ellipsoid-radii: [1.85, 3.4, 1.85]
     ellipsoid-offset: [0, 2.9, 0]
 

@@ -21,7 +21,6 @@
 #include "../tools/Timer.h"
 #include "Texture.h"
 #include "UniformBuffer.h"
-#include "UserInterface.h"
 #include "VertexBuffer.h"
 #include "ShaderStorageBuffer.h"
 #include "../tools/CameraSettings.h"
@@ -29,10 +28,10 @@
 #include "../model/CoordArrowsModel.h"
 #include "../model/RotationArrowsModel.h"
 #include "../model/ScaleArrowsModel.h"
-#include "../model/SphereModel.h"
-#include "../model/CapsuleModel.h"
 #include "../model/AssimpModel.h"
 #include "../model/AssimpInstance.h"
+#include "../model/PhysXWorld.h"
+#include "../model/PhysXBoundaryModel.h"
 #include "../octree/Octree.h"
 #include "../octree/BoundingBox3D.h"
 #include "../octree/TriangleOctree.h"
@@ -52,6 +51,11 @@
 
 class VkRenderer {
   public:
+    std::set<std::pair<int, int>> getPhysXTriggerOverlaps() const { return mPhysX.getTriggerOverlaps(); }
+    std::optional<PhysXSceneQueryHit> raycastSceneShapes(const glm::vec3& origin, const glm::vec3& direction,
+                                                         float distance, const AssimpInstance* ignore = nullptr) const;
+    std::optional<PhysXHitZoneHit> raycastHitZones(const glm::vec3& origin, const glm::vec3& direction,
+                                                  float distance, const AssimpInstance* ignore = nullptr) const;
     VkRenderer(GLFWwindow *window);
 
     bool init(unsigned int width, unsigned int height);
@@ -109,6 +113,7 @@ class VkRenderer {
     void cleanup();
 
   private:
+    PhysXWorld mPhysX;
     VkRenderData mRenderData{};
     ModelInstanceCamData mModelInstCamData{};
 
@@ -119,26 +124,19 @@ class VkRenderer {
     Timer mDownloadFromUBOTimer{};
     Timer mUIGenerateTimer{};
     Timer mUIDrawTimer{};
-    Timer mCollisionDebugDrawTimer{};
-    Timer mCollisionCheckTimer{};
+    Timer mPhysXPreviewTimer{};
+    Timer mPhysXStepTimer{};
     Timer mBehviorTimer{};
     Timer mInteractionTimer{};
     Timer mFaceAnimTimer{};
-    Timer mLevelCollisionTimer{};
     Timer mIKTimer{};
     Timer mLevelGroundNeighborUpdateTimer{};
     Timer mPathFindingTimer{};
-
-    UserInterface mUserInterface{};
 
     VkPushConstants mModelData{};
     VkComputePushConstants mComputeModelData{};
     VkUniformBufferData mPerspectiveViewMatrixUBO{};
     VkVertexBufferData mLineVertexBuffer{};
-    VkVertexBufferData mSphereVertexBuffer{};
-    VkVertexBufferData mSelectedSphereVertexBuffer{};
-    VkVertexBufferData mCapsuleVertexBuffer{};
-    VkVertexBufferData mLevelAABBVertexBuffer{};
     VkVertexBufferData mLevelOctreeVertexBuffer{};
     VkVertexBufferData mLevelWireframeVertexBuffer{};
     VkVertexBufferData mIKLinesVertexBuffer{};
@@ -160,23 +158,11 @@ class VkRenderer {
     VkShaderStorageBufferData mPerInstanceAnimDataBuffer{};
     std::vector<glm::mat4> mShaderBoneMatrices{};
 
-    std::vector<AABB> mPerInstanceAABB{};
     std::shared_ptr<VkLineMesh> mAABBMesh = nullptr;
 
     /* for compute shader */
     bool mHasDedicatedComputeQueue = false;
     VkShaderStorageBufferData mShaderTRSMatrixBuffer{};
-
-    /* bounding sphere compute shader */
-    VkShaderStorageBufferData mSphereModelRootMatrixBuffer{};
-    std::vector<glm::mat4> mSphereWorldPosMatrices{};
-    std::vector<PerInstanceAnimData> mSpherePerInstanceAnimData{};
-    VkShaderStorageBufferData mSpherePerInstanceAnimDataBuffer{};
-    VkShaderStorageBufferData mSphereTRSMatrixBuffer{};
-    VkShaderStorageBufferData mSphereBoneMatrixBuffer{};
-
-    /* x/y/z is shpere center, w is radius */
-    VkShaderStorageBufferData mBoundingSphereBuffer{};
 
     CoordArrowsModel mCoordArrowsModel{};
     RotationArrowsModel mRotationArrowsModel{};
@@ -185,19 +171,15 @@ class VkRenderer {
     VkLineMesh mCoordArrowsMesh{};
     std::shared_ptr<VkLineMesh> mLineMesh = nullptr;
 
-    SphereModel mSphereModel{};
-    SphereModel mCollidingSphereModel{};
-    SphereModel mSelectedSphereModel{};
-    VkLineMesh mSphereMesh{};
-    VkLineMesh mCollidingSphereMesh{};
-    VkLineMesh mSelectedSphereMesh{};
-
-    CapsuleModel mCapsuleModel{};
-    VkLineMesh mCapsuleMesh{};
+    PhysXBoundaryModel mPhysXBoundaryModel;
+    VkLineMesh mPhysXBoundaryMesh;
+    VkVertexBufferData mPhysXBoundaryVertexBuffer{};
+    VkVertexBufferData mPhysXContactTriangleVertexBuffer{};
 
     unsigned int mLineIndexCount = 0;
-    uint32_t mCollidingSphereCount = 0;
 
+    std::weak_ptr<AssimpInstance> mControlledInstance;
+    std::weak_ptr<Camera> mRuntimeFollowCamera;
     bool mMouseLock = false;
     int mMouseXPos = 0;
     int mMouseYPos = 0;
@@ -263,19 +245,14 @@ class VkRenderer {
     std::shared_ptr<Octree> mOctree = nullptr;
     std::shared_ptr<BoundingBox3D> mWorldBoundaries = nullptr;
 
-    bool createAABBLookup(std::shared_ptr<AssimpModel> model);
     void drawAABBs(std::vector<std::shared_ptr<AssimpInstance>> instances, glm::vec4 aabbColor);
-    void drawCollisionDebug();
-    bool createSelectedBoundingSpheres();
-    bool createCollidingBoundingSpheres();
-    bool createAllBoundingSpheres();
-    std::map<int, std::vector<glm::vec4>> mBoundingSpheresPerInstance{};
+    void drawPhysXColliderPreview();
+    void drawPhysXContactTriangles();
+    std::shared_ptr<AssimpInstance> resolveMovementInstance() const;
+    void updateControlledInstance(const std::shared_ptr<AssimpInstance>& instance);
 
-    void createCapsule(const ModelSettings& modSettings, const InstanceSettings& settings);
 
-    bool checkForInstanceCollisions();
-    void checkForBorderCollisions();
-    void checkForBoundingSphereCollisions();
+    void updatePhysXContacts();
     void reactToInstanceCollisions();
 
     void resetCollisionData();
@@ -298,21 +275,18 @@ class VkRenderer {
 
     void generateLevelVertexData();
     void generateLevelAABB();
-    void generateLevelOctree();
+    void generateLevelPhysicsAndNavigation();
     void generateLevelWireframe();
 
     void resetLevelData();
     void initTriangleOctree(int thresholdPerBox, int maxDepth);
     std::shared_ptr<TriangleOctree> mTriangleOctree = nullptr;
 
-    void checkForLevelCollisions();
     const float GRAVITY_CONSTANT = 9.81f;
 
     AABB mAllLevelAABB{};
-    std::shared_ptr<VkLineMesh> mLevelAABBMesh = nullptr;
     std::shared_ptr<VkLineMesh> mLevelOctreeMesh = nullptr;
     std::shared_ptr<VkLineMesh> mLevelWireframeMesh = nullptr;
-    std::shared_ptr<VkLineMesh> mLevelCollidingTriangleMesh = nullptr;
 
     IKSolver mIKSolver{};
     std::shared_ptr<VkLineMesh> mIKFootPointMesh = nullptr;
@@ -340,6 +314,7 @@ class VkRenderer {
     VkTextureData mSkyboxTexture{};
     SkyboxModel mSkyboxModel{};
     VkVertexBufferData mSkyboxBuffer{};
+    uint32_t mSkyboxVertexCount = 0;
 
     /* Vulkan specific code */
     VkSurfaceKHR mSurface = VK_NULL_HANDLE;
@@ -374,14 +349,10 @@ class VkRenderer {
     void updateDescriptorSets();
     void updateComputeDescriptorSets();
     void updateLevelDescriptorSets();
-    void updateSphereComputeDescriptorSets();
     void updateIKComputeDescriptorSets();
 
     void runComputeShaders(std::shared_ptr<AssimpModel> model, int numInstances,
-      uint32_t modelOffset, uint32_t instanceOffset, bool useEmtpyBoneOffsets = false);
-
-    void runBoundingSphereComputeShaders(std::shared_ptr<AssimpModel> model, int numInstances,
-      uint32_t modelOffset);
+      uint32_t modelOffset, uint32_t instanceOffset);
 
     bool runIKComputeShaders(std::shared_ptr<AssimpModel> model, int numInstances, uint32_t modelOffset);
 

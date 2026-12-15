@@ -36,7 +36,6 @@
 #include "../tools/Tools.h"
 
 #include "../tools/Logger.h"
-#include "../tools/WallSlideSolver.h"
 #include "../editor/User_interface_globals.h"
 
 VkRenderer::VkRenderer(GLFWwindow *window) {
@@ -157,7 +156,6 @@ bool VkRenderer::init(unsigned int width, unsigned int height) {
   initTriangleOctree(mRenderData.rdLevelOctreeThreshold, mRenderData.rdLevelOctreeMaxDepth);
   Logger::log(1, "%s: triangle octree initialized\n", __FUNCTION__);
 
-  mModelInstCamData.micOctreeFindAllIntersectionsCallbackFunction = [this]() { return mOctree->findAllIntersections(); };
   mModelInstCamData.micOctreeGetBoxesCallbackFunction = [this]() { return mOctree->getTreeBoxes(); };
   mModelInstCamData.micWorldGetBoundariesCallbackFunction = [this]() { return getWorldBoundaries(); };
 
@@ -189,7 +187,6 @@ bool VkRenderer::init(unsigned int width, unsigned int height) {
   mModelInstCamData.micCameraNameCheckCallbackFunction = [this](std::string cameraName) { return checkCameraNameUsed(cameraName); };
 
   mModelInstCamData.micInstanceGetPositionsCallbackFunction = [this]() { return getPositionOfAllInstances(); };
-  mModelInstCamData.micOctreeQueryBBoxCallbackFunction = [this](BoundingBox3D box) { return mOctree->query(box); };
 
   mModelInstCamData.micEditNodeGraphCallbackFunction = [this](std::string graphName) { editGraph(graphName); };
   mModelInstCamData.micCreateEmptyNodeGraphCallbackFunction= [this]() { return createEmptyGraph(); };
@@ -251,7 +248,6 @@ bool VkRenderer::init(unsigned int width, unsigned int height) {
 
   mModelInstCamData.micNodeUpdateMap[nodeEvent::none] = "None";
   mModelInstCamData.micNodeUpdateMap[nodeEvent::instanceToInstanceCollision] = "Inst to Inst collision";
-  mModelInstCamData.micNodeUpdateMap[nodeEvent::instanceToEdgeCollision] = "Inst to Edge collision";
   mModelInstCamData.micNodeUpdateMap[nodeEvent::interaction] = "Interaction";
   mModelInstCamData.micNodeUpdateMap[nodeEvent::instanceToLevelCollision] = "Inst to Level collision";
   mModelInstCamData.micNodeUpdateMap[nodeEvent::navTargetReached] = "Nav Target Reached";
@@ -267,8 +263,6 @@ bool VkRenderer::init(unsigned int width, unsigned int height) {
   mModelInstCamData.micHeadMoveAnimationNameMap[headMoveDirection::up] = "Up";
   mModelInstCamData.micHeadMoveAnimationNameMap[headMoveDirection::down] = "Down";
 
-  mUserInterface.setModelInstanceCamData(mModelInstCamData);
-  mUserInterface.setSkyboxTexture(mSkyboxTexture);
   projectWindow.setModelInstanceCamData(mModelInstCamData);
   gameObjectHierarchy.setModelInstanceCamData(mModelInstCamData);
   inspectorWindow.init(mRenderData);
@@ -299,41 +293,18 @@ bool VkRenderer::init(unsigned int width, unsigned int height) {
   /* valid, but empty line meshes */
   mLineMesh = std::make_shared<VkLineMesh>();
   mAABBMesh = std::make_shared<VkLineMesh>();
-  mLevelAABBMesh = std::make_shared<VkLineMesh>();
   mLevelOctreeMesh = std::make_shared<VkLineMesh>();
   mLevelWireframeMesh = std::make_shared<VkLineMesh>();
-  mLevelCollidingTriangleMesh = std::make_shared<VkLineMesh>();
   mIKFootPointMesh = std::make_shared<VkLineMesh>();
   mRenderData.rdLevelWireframeMiniMapMesh = std::make_shared<VkLineMesh>();
   mLevelGroundNeighborsMesh = std::make_shared<VkLineMesh>();
   mInstancePathMesh = std::make_shared<VkLineMesh>();
   Logger::log(1, "%s: line mesh storages initialized\n", __FUNCTION__);
 
-  mAABBMesh = std::make_shared<VkLineMesh>();
-  Logger::log(1, "%s: AABB line mesh storage initialized\n", __FUNCTION__);
-
-  mSphereModel = SphereModel(1.0, 5, 8, glm::vec3(1.0f, 1.0f, 1.0f));
-  mSphereMesh = mSphereModel.getVertexData();
-  Logger::log(1, "%s: Sphere line mesh storage initialized\n", __FUNCTION__);
-
-  mCollidingSphereModel = SphereModel(1.0, 5, 8, glm::vec3(1.0f, 0.0f, 0.0f));
-  mCollidingSphereMesh = mCollidingSphereModel.getVertexData();
-  Logger::log(1, "%s: Colliding sphere line mesh storage initialized\n", __FUNCTION__);
-
-  mSelectedSphereModel = SphereModel(1.0, 5, 8, glm::vec3(1.0f, 1.0f, 0.0f));
-  mSelectedSphereMesh = mSelectedSphereModel.getVertexData();
-  Logger::log(1, "%s: Selected sphere line mesh storage initialized\n", __FUNCTION__);
-
-  VertexBuffer::uploadData(mRenderData, mSelectedSphereVertexBuffer, mSelectedSphereMesh);
-
-  mCapsuleMesh = mCapsuleModel.createCapsuleLineMesh(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec2(0.35f, 0.9f), glm::ivec2(12, 24), glm::vec3(1.0f, 1.0f, 1.0f));
-  Logger::log(1, "%s: Capsule line mesh storage initialized\n", __FUNCTION__);
-
-  VertexBuffer::uploadData(mRenderData, mCapsuleVertexBuffer, mCapsuleMesh);
-
   mSkyboxModel.init();
   VkSkyboxMesh skyboxMesh = mSkyboxModel.getVertexData();
   VertexBuffer::uploadData(mRenderData, mSkyboxBuffer, skyboxMesh);
+  mSkyboxVertexCount = static_cast<uint32_t>(skyboxMesh.vertices.size());
 
  /*
   const std::string texName = "assets/skybox/skybox.jpg";
@@ -408,7 +379,7 @@ bool VkRenderer::loadConfigFile(std::string configFileName) {
   removeAllModelsAndInstances();
 
   /* reset octree display */
-  mUserInterface.resetPositionWindowOctreeView();
+  userInterface.resetPositionWindowOctreeView();
 
   /* load level data */
   std::vector<LevelSettings> savedLevelSettings = parser.getLevelConfigs();
@@ -436,7 +407,7 @@ bool VkRenderer::loadConfigFile(std::string configFileName) {
     }
 
     /* restore level settings before generating the level data  */
-    mRenderData.rdEnableSimpleGravity = parser.getGravityEnabled();
+    mRenderData.rdEnablePhysXGravity = parser.getGravityEnabled();
     mRenderData.rdMaxLevelGroundSlopeAngle = parser.getMaxGroundSlopeAngle();
     mRenderData.rdMaxStairstepHeight = parser.getMaxStairStepHeight();
 
@@ -466,13 +437,6 @@ bool VkRenderer::loadConfigFile(std::string configFileName) {
     std::shared_ptr<AssimpModel> model = getModel(modSetting.msModelFilenamePath);
     if (!model) {
       return false;
-    }
-
-    /* migration config version 3.0 to 4.0+  */
-    if (yamlFileVersion == "3.0") {
-      Logger::log(1, "%s: adding empty bounding sphere adjustment vector\n", __FUNCTION__);
-      std::vector<glm::vec4> boundingSphereAdjustments = model->getModelSettings().msBoundingSphereAdjustments;
-      modSetting.msBoundingSphereAdjustments = boundingSphereAdjustments;
     }
 
     model->setModelSettings(modSetting);
@@ -549,10 +513,17 @@ bool VkRenderer::loadConfigFile(std::string configFileName) {
 
   /* restore selected instance num */
   int selectedInstance = parser.getSelectedInstanceNum();
-  if (selectedInstance < mModelInstCamData.micAssimpInstances.size()) {
+  mModelInstCamData.micSelectedInstance = 0;
+  if (selectedInstance > 0 && static_cast<size_t>(selectedInstance) < mModelInstCamData.micAssimpInstances.size()) {
     mModelInstCamData.micSelectedInstance = selectedInstance;
-  } else {
-    mModelInstCamData.micSelectedInstance = 0;
+    const auto& instance = mModelInstCamData.micAssimpInstances[selectedInstance];
+    const auto& objects = gameObjectHierarchy.gameObjects;
+    const auto selected = std::find_if(objects.begin(), objects.end(), [&](const GameObject& object) {
+      return object.instance == instance;
+    });
+    if (selected != objects.end()) {
+      gameObjectHierarchy.selectedIndex = static_cast<int>(selected - objects.begin());
+    }
   }
 
   /* restore behavior data after IDs are restored */
@@ -620,8 +591,7 @@ bool VkRenderer::loadConfigFile(std::string configFileName) {
   mRenderData.rdHighlightSelectedInstance = parser.getHighlightActivated();
   mRenderData.rdInstanceEditMode = instanceEditMode::move;
 
-  /* restore collision and interaction settings */
-  mRenderData.rdCheckCollisions = parser.getCollisionChecksEnabled();
+  /* restore interaction and rendering settings */
   mRenderData.rdInteraction = parser.getInteractionEnabled();
   mRenderData.rdInteractionMinRange = parser.getInteractionMinRange();
   mRenderData.rdInteractionMaxRange = parser.getInteractionMaxRange();
@@ -661,13 +631,15 @@ void VkRenderer::createEmptyConfig() {
   gameObjectHierarchy.resetGameObjectHierarchy();
   levelHierarchy.resetLevelHierarchy();
   removeAllModelsAndInstances();
-  mUserInterface.resetPositionWindowOctreeView();
+  userInterface.resetPositionWindowOctreeView();
   loadDefaultFreeCam();
 }
 
 void VkRenderer::requestExitApplication() {
-  /* set app mode back to edit to show windows */
-  mRenderData.rdApplicationMode = appMode::edit;
+  // Play has no menu or confirmation dialogs.
+  if (mRenderData.rdApplicationMode == appMode::play) {
+    setAppMode(appMode::edit);
+  }
   mRenderData.rdRequestApplicationExit = true;
 }
 
@@ -761,6 +733,8 @@ void VkRenderer::clearUndoRedoStacks() {
 }
 
 void VkRenderer::removeAllModelsAndInstances() {
+  mPhysX.clear();
+  mPhysX.setLevelGeometry({}, {});
   mModelInstCamData.micSelectedInstance = 0;
   mModelInstCamData.micSelectedModel = 0;
   mModelInstCamData.micSelectedLevel = 0;
@@ -798,7 +772,7 @@ void VkRenderer::removeAllModelsAndInstances() {
   /* kill undo and redo stacks too */
   clearUndoRedoStacks();
 
-  /* reset collision settings */
+  /* reset PhysX contact statistics */
   resetCollisionData();
 
   updateTriangleCount();
@@ -807,11 +781,8 @@ void VkRenderer::removeAllModelsAndInstances() {
 
 void VkRenderer::resetCollisionData() {
   mModelInstCamData.micInstanceCollisions.clear();
-
   mRenderData.rdNumberOfCollisions = 0;
-  mRenderData.rdCheckCollisions = collisionChecks::none;
-  mRenderData.rdDrawCollisionAABBs = collisionDebugDraw::none;
-  mRenderData.rdDrawBoundingSpheres = collisionDebugDraw::none;
+  mRenderData.rdNumberOfTriggerOverlaps = 0;
 }
 
 void VkRenderer::loadDefaultFreeCam() {
@@ -852,7 +823,7 @@ bool VkRenderer::deviceInit() {
   }
 
   /* force anisotropy */
-  /* Erforderliche Gerätefeatures */
+  /* Erforderliche Gerï¿½tefeatures */
   VkPhysicalDeviceFeatures requiredFeatures{};
   requiredFeatures.samplerAnisotropy = VK_TRUE;
   requiredFeatures.geometryShader = VK_TRUE;
@@ -1434,96 +1405,16 @@ bool VkRenderer::createDescriptorLayouts() {
     assimpBoneOffsetSsboBind.pImmutableSamplers = nullptr;
     assimpBoneOffsetSsboBind.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
 
-    VkDescriptorSetLayoutBinding assimpBoundingSpheresSsboBind{};
-    assimpBoundingSpheresSsboBind.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    assimpBoundingSpheresSsboBind.binding = 2;
-    assimpBoundingSpheresSsboBind.descriptorCount = 1;
-    assimpBoundingSpheresSsboBind.pImmutableSamplers = nullptr;
-    assimpBoundingSpheresSsboBind.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    std::vector<VkDescriptorSetLayoutBinding> assimpBoundSpheresPerModelBindings =
-      { assimpParentMatrixSsboBind, assimpBoneOffsetSsboBind, assimpBoundingSpheresSsboBind };
-
+    const std::array bindings{assimpParentMatrixSsboBind, assimpBoneOffsetSsboBind};
     VkDescriptorSetLayoutCreateInfo assimpMatrixMultPerModelCreateInfo{};
     assimpMatrixMultPerModelCreateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    assimpMatrixMultPerModelCreateInfo.bindingCount = static_cast<uint32_t>(assimpBoundSpheresPerModelBindings.size());
-    assimpMatrixMultPerModelCreateInfo.pBindings = assimpBoundSpheresPerModelBindings.data();
+    assimpMatrixMultPerModelCreateInfo.bindingCount = static_cast<uint32_t>(bindings.size());
+    assimpMatrixMultPerModelCreateInfo.pBindings = bindings.data();
 
     result = vkCreateDescriptorSetLayout(mRenderData.rdVkbDevice.device, &assimpMatrixMultPerModelCreateInfo,
       nullptr, &mRenderData.rdAssimpComputeMatrixMultPerModelDescriptorLayout);
     if (result != VK_SUCCESS) {
-      Logger::log(1, "%s error: could not create Assimp bounding sphere per model compute buffer descriptor set layout (error: %i)\n", __FUNCTION__, result);
-      return false;
-    }
-  }
-
-  {
-    /* compute bounding spheres shader, global data */
-    VkDescriptorSetLayoutBinding assimpNodeMatrixSsboBind{};
-    assimpNodeMatrixSsboBind.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    assimpNodeMatrixSsboBind.binding = 0;
-    assimpNodeMatrixSsboBind.descriptorCount = 1;
-    assimpNodeMatrixSsboBind.pImmutableSamplers = nullptr;
-    assimpNodeMatrixSsboBind.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    VkDescriptorSetLayoutBinding assimpWorldPosMatricesSsboBind{};
-    assimpWorldPosMatricesSsboBind.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    assimpWorldPosMatricesSsboBind.binding = 1;
-    assimpWorldPosMatricesSsboBind.descriptorCount = 1;
-    assimpWorldPosMatricesSsboBind.pImmutableSamplers = nullptr;
-    assimpWorldPosMatricesSsboBind.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    VkDescriptorSetLayoutBinding boundingSpheresSsboBind{};
-    boundingSpheresSsboBind.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    boundingSpheresSsboBind.binding = 2;
-    boundingSpheresSsboBind.descriptorCount = 1;
-    boundingSpheresSsboBind.pImmutableSamplers = nullptr;
-    boundingSpheresSsboBind.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    std::vector<VkDescriptorSetLayoutBinding> assimpMatMultBindings =
-    { assimpNodeMatrixSsboBind, assimpWorldPosMatricesSsboBind, boundingSpheresSsboBind };
-
-    VkDescriptorSetLayoutCreateInfo assimpMatrixMultCreateInfo{};
-    assimpMatrixMultCreateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    assimpMatrixMultCreateInfo.bindingCount = static_cast<uint32_t>(assimpMatMultBindings.size());
-    assimpMatrixMultCreateInfo.pBindings = assimpMatMultBindings.data();
-
-    result = vkCreateDescriptorSetLayout(mRenderData.rdVkbDevice.device, &assimpMatrixMultCreateInfo,
-      nullptr, &mRenderData.rdAssimpComputeBoundingSpheresDescriptorLayout);
-    if (result != VK_SUCCESS) {
-      Logger::log(1, "%s error: could not create Assimp bounding spheres global compute buffer descriptor set layout (error: %i)\n", __FUNCTION__, result);
-      return false;
-    }
-  }
-
-  {
-    /* compute bounding spheres shader, per-model data */
-    VkDescriptorSetLayoutBinding assimpParentMatrixSsboBind{};
-    assimpParentMatrixSsboBind.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    assimpParentMatrixSsboBind.binding = 0;
-    assimpParentMatrixSsboBind.descriptorCount = 1;
-    assimpParentMatrixSsboBind.pImmutableSamplers = nullptr;
-    assimpParentMatrixSsboBind.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    VkDescriptorSetLayoutBinding boundingSphereAdjustmentsSsboBind{};
-    boundingSphereAdjustmentsSsboBind.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    boundingSphereAdjustmentsSsboBind.binding = 1;
-    boundingSphereAdjustmentsSsboBind.descriptorCount = 1;
-    boundingSphereAdjustmentsSsboBind.pImmutableSamplers = nullptr;
-    boundingSphereAdjustmentsSsboBind.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    std::vector<VkDescriptorSetLayoutBinding> assimpMatMultPerModelBindings =
-      { assimpParentMatrixSsboBind, boundingSphereAdjustmentsSsboBind};
-
-    VkDescriptorSetLayoutCreateInfo assimpMatrixMultPerModelCreateInfo{};
-    assimpMatrixMultPerModelCreateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    assimpMatrixMultPerModelCreateInfo.bindingCount = static_cast<uint32_t>(assimpMatMultPerModelBindings.size());
-    assimpMatrixMultPerModelCreateInfo.pBindings = assimpMatMultPerModelBindings.data();
-
-    result = vkCreateDescriptorSetLayout(mRenderData.rdVkbDevice.device, &assimpMatrixMultPerModelCreateInfo,
-      nullptr, &mRenderData.rdAssimpComputeBoundingSpheresPerModelDescriptorLayout);
-    if (result != VK_SUCCESS) {
-      Logger::log(1, "%s error: could not create Assimp bounding spheres per model compute buffer descriptor set layout (error: %i)\n", __FUNCTION__, result);
+      Logger::log(1, "%s error: could not create Assimp matrix multiplication per-model compute buffer descriptor set layout (error: %i)\n", __FUNCTION__, result);
       return false;
     }
   }
@@ -1548,38 +1439,6 @@ bool VkRenderer::createDescriptorLayouts() {
       nullptr, &mRenderData.rdLineDescriptorLayout);
     if (result != VK_SUCCESS) {
       Logger::log(1, "%s error: could not create Assimp line drawing descriptor set layout (error: %i)\n", __FUNCTION__, result);
-      return false;
-    }
-  }
-
-  {
-    /* sphere shader */
-    VkDescriptorSetLayoutBinding assimpUboBind{};
-    assimpUboBind.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    assimpUboBind.binding = 0;
-    assimpUboBind.descriptorCount = 1;
-    assimpUboBind.pImmutableSamplers = nullptr;
-    assimpUboBind.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-
-    VkDescriptorSetLayoutBinding assimpBoundingSpheresSsboBind{};
-    assimpBoundingSpheresSsboBind.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    assimpBoundingSpheresSsboBind.binding = 1;
-    assimpBoundingSpheresSsboBind.descriptorCount = 1;
-    assimpBoundingSpheresSsboBind.pImmutableSamplers = nullptr;
-    assimpBoundingSpheresSsboBind.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
-
-    std::vector<VkDescriptorSetLayoutBinding> assimpSphereBindings =
-      { assimpUboBind, assimpBoundingSpheresSsboBind };
-
-    VkDescriptorSetLayoutCreateInfo assimpBoundingSpheresCreateInfo{};
-    assimpBoundingSpheresCreateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    assimpBoundingSpheresCreateInfo.bindingCount = static_cast<uint32_t>(assimpSphereBindings.size());
-    assimpBoundingSpheresCreateInfo.pBindings = assimpSphereBindings.data();
-
-    result = vkCreateDescriptorSetLayout(mRenderData.rdVkbDevice.device, &assimpBoundingSpheresCreateInfo,
-      nullptr, &mRenderData.rdSphereDescriptorLayout);
-    if (result != VK_SUCCESS) {
-      Logger::log(1, "%s error: could not create Assimp bounding sphere drawing descriptor set layout (error: %i)\n", __FUNCTION__, result);
       return false;
     }
   }
@@ -1755,22 +1614,6 @@ bool VkRenderer::createDescriptorSets() {
   }
 
   {
-    /* compute transform fpr bounding spheres. global data */
-    VkDescriptorSetAllocateInfo computeTransformDescriptorAllocateInfo{};
-    computeTransformDescriptorAllocateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    computeTransformDescriptorAllocateInfo.descriptorPool = mRenderData.rdDescriptorPool;
-    computeTransformDescriptorAllocateInfo.descriptorSetCount = 1;
-    computeTransformDescriptorAllocateInfo.pSetLayouts = &mRenderData.rdAssimpComputeTransformDescriptorLayout;
-
-    VkResult result = vkAllocateDescriptorSets(mRenderData.rdVkbDevice.device, &computeTransformDescriptorAllocateInfo,
-      &mRenderData.rdAssimpComputeSphereTransformDescriptorSet);
-    if (result != VK_SUCCESS) {
-      Logger::log(1, "%s error: could not allocate Assimp Bounding Sphere Transform Compute descriptor set (error: %i)\n", __FUNCTION__, result);
-      return false;
-    }
-  }
-
-  {
     /* matrix multiplication, global data */
     VkDescriptorSetAllocateInfo computeMatrixMultDescriptorAllocateInfo{};
     computeMatrixMultDescriptorAllocateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
@@ -1782,22 +1625,6 @@ bool VkRenderer::createDescriptorSets() {
       &mRenderData.rdAssimpComputeMatrixMultDescriptorSet);
     if (result != VK_SUCCESS) {
       Logger::log(1, "%s error: could not allocate Assimp Matrix Mult Compute descriptor set (error: %i)\n", __FUNCTION__, result);
-      return false;
-    }
-  }
-
-  {
-    /* matrix multiplication bounding spheres, global data */
-    VkDescriptorSetAllocateInfo computeMatrixMultDescriptorAllocateInfo{};
-    computeMatrixMultDescriptorAllocateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    computeMatrixMultDescriptorAllocateInfo.descriptorPool = mRenderData.rdDescriptorPool;
-    computeMatrixMultDescriptorAllocateInfo.descriptorSetCount = 1;
-    computeMatrixMultDescriptorAllocateInfo.pSetLayouts = &mRenderData.rdAssimpComputeMatrixMultDescriptorLayout;
-
-    VkResult result = vkAllocateDescriptorSets(mRenderData.rdVkbDevice.device, &computeMatrixMultDescriptorAllocateInfo,
-      &mRenderData.rdAssimpComputeSphereMatrixMultDescriptorSet);
-    if (result != VK_SUCCESS) {
-      Logger::log(1, "%s error: could not allocate Assimp Bounding Sphere Matrix Mult Compute descriptor set (error: %i)\n", __FUNCTION__, result);
       return false;
     }
   }
@@ -1820,22 +1647,6 @@ bool VkRenderer::createDescriptorSets() {
   }
 
   {
-    /* bounding spheres, global data */
-    VkDescriptorSetAllocateInfo computeBoundingSpheresDescriptorAllocateInfo{};
-    computeBoundingSpheresDescriptorAllocateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    computeBoundingSpheresDescriptorAllocateInfo.descriptorPool = mRenderData.rdDescriptorPool;
-    computeBoundingSpheresDescriptorAllocateInfo.descriptorSetCount = 1;
-    computeBoundingSpheresDescriptorAllocateInfo.pSetLayouts = &mRenderData.rdAssimpComputeBoundingSpheresDescriptorLayout;
-
-    VkResult result = vkAllocateDescriptorSets(mRenderData.rdVkbDevice.device, &computeBoundingSpheresDescriptorAllocateInfo,
-      &mRenderData.rdAssimpComputeBoundingSpheresDescriptorSet);
-    if (result != VK_SUCCESS) {
-      Logger::log(1, "%s error: could not allocate Assimp Bounding Sphere Compute descriptor set (error: %i)\n", __FUNCTION__, result);
-      return false;
-    }
-  }
-
-  {
     /* line-drawing */
     VkDescriptorSetAllocateInfo lineAllocateInfo{};
     lineAllocateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
@@ -1847,22 +1658,6 @@ bool VkRenderer::createDescriptorSets() {
       &mRenderData.rdLineDescriptorSet);
     if (result != VK_SUCCESS) {
       Logger::log(1, "%s error: could not allocate Assimp line-drawing descriptor set (error: %i)\n", __FUNCTION__, result);
-      return false;
-    }
-  }
-
-  {
-    /* sphere-drawing */
-    VkDescriptorSetAllocateInfo sphereAllocateInfo{};
-    sphereAllocateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    sphereAllocateInfo.descriptorPool = mRenderData.rdDescriptorPool;
-    sphereAllocateInfo.descriptorSetCount = 1;
-    sphereAllocateInfo.pSetLayouts = &mRenderData.rdSphereDescriptorLayout;
-
-    VkResult result = vkAllocateDescriptorSets(mRenderData.rdVkbDevice.device, &sphereAllocateInfo,
-      &mRenderData.rdSphereDescriptorSet);
-    if (result != VK_SUCCESS) {
-      Logger::log(1, "%s error: could not allocate Assimp bounding sphere-drawing descriptor set (error: %i)\n", __FUNCTION__, result);
       return false;
     }
   }
@@ -1886,7 +1681,6 @@ bool VkRenderer::createDescriptorSets() {
   updateDescriptorSets();
   updateComputeDescriptorSets();
   updateLevelDescriptorSets();
-  updateSphereComputeDescriptorSets();
   updateIKComputeDescriptorSets();
 
   return true;
@@ -2442,162 +2236,6 @@ void VkRenderer::updateLevelDescriptorSets() {
   }
 }
 
-void VkRenderer::updateSphereComputeDescriptorSets() {
-  Logger::log(1, "%s: updating sphere descriptor sets\n", __FUNCTION__);
-  {
-    /* transform compute shader for bounding spheres */
-    VkDescriptorBufferInfo transformInfo{};
-    transformInfo.buffer = mSpherePerInstanceAnimDataBuffer.buffer;
-    transformInfo.offset = 0;
-    transformInfo.range = VK_WHOLE_SIZE;
-
-    VkDescriptorBufferInfo trsInfo{};
-    trsInfo.buffer = mSphereTRSMatrixBuffer.buffer;
-    trsInfo.offset = 0;
-    trsInfo.range = VK_WHOLE_SIZE;
-
-    VkWriteDescriptorSet transformWriteDescriptorSet{};
-    transformWriteDescriptorSet.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    transformWriteDescriptorSet.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    transformWriteDescriptorSet.dstSet = mRenderData.rdAssimpComputeSphereTransformDescriptorSet;
-    transformWriteDescriptorSet.dstBinding = 0;
-    transformWriteDescriptorSet.descriptorCount = 1;
-    transformWriteDescriptorSet.pBufferInfo = &transformInfo;
-
-    VkWriteDescriptorSet trsWriteDescriptorSet{};
-    trsWriteDescriptorSet.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    trsWriteDescriptorSet.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    trsWriteDescriptorSet.dstSet = mRenderData.rdAssimpComputeSphereTransformDescriptorSet;
-    trsWriteDescriptorSet.dstBinding = 1;
-    trsWriteDescriptorSet.descriptorCount = 1;
-    trsWriteDescriptorSet.pBufferInfo = &trsInfo;
-
-    std::vector<VkWriteDescriptorSet> transformWriteDescriptorSets =
-      { transformWriteDescriptorSet, trsWriteDescriptorSet };
-
-    vkUpdateDescriptorSets(mRenderData.rdVkbDevice.device, static_cast<uint32_t>(transformWriteDescriptorSets.size()),
-       transformWriteDescriptorSets.data(), 0, nullptr);
-  }
-
-  {
-    /* matrix multiplication bounding spheres compute shader, global data */
-    VkDescriptorBufferInfo trsInfo{};
-    trsInfo.buffer = mSphereTRSMatrixBuffer.buffer;
-    trsInfo.offset = 0;
-    trsInfo.range = VK_WHOLE_SIZE;
-
-    VkDescriptorBufferInfo boneMatrixInfo{};
-    boneMatrixInfo.buffer = mSphereBoneMatrixBuffer.buffer;
-    boneMatrixInfo.offset = 0;
-    boneMatrixInfo.range = VK_WHOLE_SIZE;
-
-    VkWriteDescriptorSet trsWriteDescriptorSet{};
-    trsWriteDescriptorSet.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    trsWriteDescriptorSet.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    trsWriteDescriptorSet.dstSet = mRenderData.rdAssimpComputeSphereMatrixMultDescriptorSet;
-    trsWriteDescriptorSet.dstBinding = 0;
-    trsWriteDescriptorSet.descriptorCount = 1;
-    trsWriteDescriptorSet.pBufferInfo = &trsInfo;
-
-    VkWriteDescriptorSet boneMatrixWriteDescriptorSet{};
-    boneMatrixWriteDescriptorSet.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    boneMatrixWriteDescriptorSet.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    boneMatrixWriteDescriptorSet.dstSet = mRenderData.rdAssimpComputeSphereMatrixMultDescriptorSet;
-    boneMatrixWriteDescriptorSet.dstBinding = 1;
-    boneMatrixWriteDescriptorSet.descriptorCount = 1;
-    boneMatrixWriteDescriptorSet.pBufferInfo = &boneMatrixInfo;
-
-    std::vector<VkWriteDescriptorSet> matrixMultWriteDescriptorSets =
-      { trsWriteDescriptorSet, boneMatrixWriteDescriptorSet };
-
-    vkUpdateDescriptorSets(mRenderData.rdVkbDevice.device, static_cast<uint32_t>(matrixMultWriteDescriptorSets.size()),
-       matrixMultWriteDescriptorSets.data(), 0, nullptr);
-  }
-
-  {
-    /* bounding spheres compute shader, global data */
-    VkDescriptorBufferInfo boneMatrixInfo{};
-    boneMatrixInfo.buffer = mSphereBoneMatrixBuffer.buffer;
-    boneMatrixInfo.offset = 0;
-    boneMatrixInfo.range = VK_WHOLE_SIZE;
-
-    VkDescriptorBufferInfo worldPosInfo{};
-    worldPosInfo.buffer = mSphereModelRootMatrixBuffer.buffer;
-    worldPosInfo.offset = 0;
-    worldPosInfo.range = VK_WHOLE_SIZE;
-
-    VkDescriptorBufferInfo boundingSphereInfo{};
-    boundingSphereInfo.buffer = mBoundingSphereBuffer.buffer;
-    boundingSphereInfo.offset = 0;
-    boundingSphereInfo.range = VK_WHOLE_SIZE;
-
-    VkWriteDescriptorSet boneMatrixWriteDescriptorSet{};
-    boneMatrixWriteDescriptorSet.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    boneMatrixWriteDescriptorSet.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    boneMatrixWriteDescriptorSet.dstSet = mRenderData.rdAssimpComputeBoundingSpheresDescriptorSet;
-    boneMatrixWriteDescriptorSet.dstBinding = 0;
-    boneMatrixWriteDescriptorSet.descriptorCount = 1;
-    boneMatrixWriteDescriptorSet.pBufferInfo = &boneMatrixInfo;
-
-    VkWriteDescriptorSet worldPosWriteDescriptorSet{};
-    worldPosWriteDescriptorSet.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    worldPosWriteDescriptorSet.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    worldPosWriteDescriptorSet.dstSet = mRenderData.rdAssimpComputeBoundingSpheresDescriptorSet;
-    worldPosWriteDescriptorSet.dstBinding = 1;
-    worldPosWriteDescriptorSet.descriptorCount = 1;
-    worldPosWriteDescriptorSet.pBufferInfo = &worldPosInfo;
-
-    VkWriteDescriptorSet boundingSphereWriteDescriptorSet{};
-    boundingSphereWriteDescriptorSet.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    boundingSphereWriteDescriptorSet.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    boundingSphereWriteDescriptorSet.dstSet = mRenderData.rdAssimpComputeBoundingSpheresDescriptorSet;
-    boundingSphereWriteDescriptorSet.dstBinding = 2;
-    boundingSphereWriteDescriptorSet.descriptorCount = 1;
-    boundingSphereWriteDescriptorSet.pBufferInfo = &boundingSphereInfo;
-
-    std::vector<VkWriteDescriptorSet> boundingSphereWriteDescriptorSets =
-      { boneMatrixWriteDescriptorSet, worldPosWriteDescriptorSet, boundingSphereWriteDescriptorSet };
-
-    vkUpdateDescriptorSets(mRenderData.rdVkbDevice.device, static_cast<uint32_t>(boundingSphereWriteDescriptorSets.size()),
-       boundingSphereWriteDescriptorSets.data(), 0, nullptr);
-  }
-
-  {
-    /* sphere-drawing shader */
-    VkDescriptorBufferInfo matrixInfo{};
-    matrixInfo.buffer = mPerspectiveViewMatrixUBO.buffer;
-    matrixInfo.offset = 0;
-    matrixInfo.range = VK_WHOLE_SIZE;
-
-    VkDescriptorBufferInfo boundingSpheresInfo{};
-    boundingSpheresInfo.buffer = mBoundingSphereBuffer.buffer;
-    boundingSpheresInfo.offset = 0;
-    boundingSpheresInfo.range = VK_WHOLE_SIZE;
-
-    VkWriteDescriptorSet matrixWriteDescriptorSet{};
-    matrixWriteDescriptorSet.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    matrixWriteDescriptorSet.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    matrixWriteDescriptorSet.dstSet = mRenderData.rdSphereDescriptorSet;
-    matrixWriteDescriptorSet.dstBinding = 0;
-    matrixWriteDescriptorSet.descriptorCount = 1;
-    matrixWriteDescriptorSet.pBufferInfo = &matrixInfo;
-
-    VkWriteDescriptorSet boundingSpheresWriteDescriptorSet{};
-    boundingSpheresWriteDescriptorSet.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    boundingSpheresWriteDescriptorSet.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    boundingSpheresWriteDescriptorSet.dstSet = mRenderData.rdSphereDescriptorSet;
-    boundingSpheresWriteDescriptorSet.dstBinding = 1;
-    boundingSpheresWriteDescriptorSet.descriptorCount = 1;
-    boundingSpheresWriteDescriptorSet.pBufferInfo = &boundingSpheresInfo;
-
-    std::vector<VkWriteDescriptorSet> writeDescriptorSets =
-    { matrixWriteDescriptorSet, boundingSpheresWriteDescriptorSet };
-
-    vkUpdateDescriptorSets(mRenderData.rdVkbDevice.device, static_cast<uint32_t>(writeDescriptorSets.size()),
-      writeDescriptorSets.data(), 0, nullptr);
-  }
-}
-
 void VkRenderer::updateIKComputeDescriptorSets() {
   Logger::log(1, "%s: updating IK descriptor sets\n", __FUNCTION__);
   {
@@ -2816,26 +2454,12 @@ bool VkRenderer::createVertexBuffers() {
     return false;
   }
 
-  if (!VertexBuffer::init(mRenderData, mSphereVertexBuffer, 1024)) {
-    Logger::log(1, "%s error: could not create sphere vertex buffer\n", __FUNCTION__);
+#ifdef GAMEENGINE_PHYSX
+  if (!VertexBuffer::init(mRenderData, mPhysXBoundaryVertexBuffer, 1024) ||
+      !VertexBuffer::init(mRenderData, mPhysXContactTriangleVertexBuffer, 1024)) {
     return false;
   }
-
-  if (!VertexBuffer::init(mRenderData, mSelectedSphereVertexBuffer, 1024)) {
-      Logger::log(1, "%s error: could not create selected sphere vertex buffer\n", __FUNCTION__);
-      return false;
-  }
-
-  if (!VertexBuffer::init(mRenderData, mCapsuleVertexBuffer, 1024)) {
-      Logger::log(1, "%s error: could not create capsule vertex buffer\n", __FUNCTION__);
-      return false;
-  }
-
-  if (!VertexBuffer::init(mRenderData, mLevelAABBVertexBuffer, 1024)) {
-    Logger::log(1, "%s error: could not create level AABB vertex buffer\n", __FUNCTION__);
-    return false;
-  }
-
+#endif
   if (!VertexBuffer::init(mRenderData, mLevelOctreeVertexBuffer, 1024)) {
     Logger::log(1, "%s error: could not create level octree vertex buffer\n", __FUNCTION__);
     return false;
@@ -2910,31 +2534,6 @@ bool VkRenderer::createSSBOs() {
   }
 
   /* we must read back data */
-  if (!ShaderStorageBuffer::init(mRenderData, mBoundingSphereBuffer)) {
-    Logger::log(1, "%s error: could not create bounding sphere SSBO\n", __FUNCTION__);
-    return false;
-  }
-
-  if (!ShaderStorageBuffer::init(mRenderData, mSphereModelRootMatrixBuffer)) {
-    Logger::log(1, "%s error: could not create nodel root position SSBO\n", __FUNCTION__);
-    return false;
-  }
-
-  if (!ShaderStorageBuffer::init(mRenderData, mSpherePerInstanceAnimDataBuffer)) {
-    Logger::log(1, "%s error: could not create node transform SSBO\n", __FUNCTION__);
-    return false;
-  }
-
-  if (!ShaderStorageBuffer::init(mRenderData, mSphereTRSMatrixBuffer)) {
-    Logger::log(1, "%s error: could not create TRS matrices SSBO\n", __FUNCTION__);
-    return false;
-  }
-
-  if (!ShaderStorageBuffer::init(mRenderData, mSphereBoneMatrixBuffer)) {
-    Logger::log(1, "%s error: could not create bone matrix SSBO\n", __FUNCTION__);
-    return false;
-  }
-
   if (!ShaderStorageBuffer::init(mRenderData, mFaceAnimPerInstanceDataBuffer)) {
     Logger::log(1, "%s error: could not create face anim SSBO\n", __FUNCTION__);
     return false;
@@ -3092,31 +2691,12 @@ bool VkRenderer::createPipelineLayouts() {
     return false;
   }
 
-  /* bounding spheres compute */
-  std::vector<VkDescriptorSetLayout> boundingSpheresLayouts = {
-    mRenderData.rdAssimpComputeBoundingSpheresDescriptorLayout,
-    mRenderData.rdAssimpComputeBoundingSpheresPerModelDescriptorLayout };
-
-  if (!PipelineLayout::init(mRenderData, mRenderData.rdAssimpComputeBoundingSpheresPipelineLayout, boundingSpheresLayouts, computePushConstants)) {
-    Logger::log(1, "%s error: could not init Assimp bounding spheres compute pipeline layout\n", __FUNCTION__);
-    return false;
-  }
-
   /* line drawing */
   std::vector<VkDescriptorSetLayout> lineLayouts = {
     mRenderData.rdLineDescriptorLayout };
 
   if (!PipelineLayout::init(mRenderData, mRenderData.rdLinePipelineLayout, lineLayouts)) {
     Logger::log(1, "%s error: could not init Assimp line drawing pipeline layout\n", __FUNCTION__);
-    return false;
-  }
-
-  /* sphere drawing */
-  std::vector<VkDescriptorSetLayout> sphereLayouts = {
-    mRenderData.rdSphereDescriptorLayout };
-
-  if (!PipelineLayout::init(mRenderData, mRenderData.rdSpherePipelineLayout, sphereLayouts, pushConstants)) {
-    Logger::log(1, "%s error: could not init Assimp sphere drawing pipeline layout\n", __FUNCTION__);
     return false;
   }
 
@@ -3216,13 +2796,6 @@ bool VkRenderer::createPipelines() {
     return false;
   }
 
-  computeShaderFile = "shader/assimp_instance_bounding_spheres.comp.spv";
-  if (!ComputePipeline::init(mRenderData, mRenderData.rdAssimpComputeBoundingSpheresPipelineLayout,
-      mRenderData.rdAssimpComputeBoundingSpheresPipeline, computeShaderFile)) {
-    Logger::log(1, "%s error: could not init Assimp Bounding Spheres compute shader pipeline\n", __FUNCTION__);
-    return false;
-  }
-
   computeShaderFile = "shader/assimp_instance_headmove_transform.comp.spv";
   if (!ComputePipeline::init(mRenderData, mRenderData.rdAssimpComputeTransformaPipelineLayout,
       mRenderData.rdAssimpComputeHeadMoveTransformPipeline, computeShaderFile)) {
@@ -3239,14 +2812,20 @@ bool VkRenderer::createPipelines() {
     return false;
   }
 
-  vertexShaderFile = "shader/sphere_instance.vert.spv";
-  fragmentShaderFile = "shader/sphere_instance.frag.spv";
-  if (!LinePipeline::init(mRenderData, mRenderData.rdSpherePipelineLayout,
-      mRenderData.rdSpherePipeline, mRenderData.rdLineRenderpass,
-      vertexShaderFile, fragmentShaderFile)) {
-    Logger::log(1, "%s error: could not init Assimp sphere drawing shader pipeline\n", __FUNCTION__);
+#ifdef GAMEENGINE_PHYSX
+  if (!LinePipeline::init(mRenderData, mRenderData.rdLinePipelineLayout,
+      mRenderData.rdPhysXOverlayPipeline, mRenderData.rdLineRenderpass,
+      vertexShaderFile, fragmentShaderFile, false)) {
+    Logger::log(1, "%s error: could not init PhysX overlay pipeline\n", __FUNCTION__);
     return false;
   }
+  if (!LinePipeline::init(mRenderData, mRenderData.rdLinePipelineLayout,
+      mRenderData.rdPhysXContactTrianglePipeline, mRenderData.rdLineRenderpass,
+      vertexShaderFile, fragmentShaderFile, true, true)) {
+    Logger::log(1, "%s error: could not init PhysX contact triangle pipeline\n", __FUNCTION__);
+    return false;
+  }
+#endif
 
   vertexShaderFile = "shader/skybox.vert.spv";
   fragmentShaderFile = "shader/skybox.frag.spv";
@@ -3335,7 +2914,7 @@ bool VkRenderer::initVma() {
 }
 
 bool VkRenderer::initUserInterface() {
-  if (!mUserInterface.init(mRenderData)) {
+  if (!userInterface.init(mRenderData, mModelInstCamData, mSkyboxTexture)) {
     Logger::log(1, "%s error: could not init ImGui\n", __FUNCTION__);
     return false;
   }
@@ -3401,11 +2980,6 @@ bool VkRenderer::addModel(std::string modelFileName, bool addInitialInstance, bo
     mModelInstCamData.micSettingsContainer->applyLoadModel(model, mModelInstCamData.micSelectedModel, firstInstance,
       mModelInstCamData.micSelectedModel, prevSelectedModelId,
       mModelInstCamData.micSelectedInstance, prevSelectedInstanceId);
-  }
-
-  /* create AABBs for the model */
-  if (!createAABBLookup(model)) {
-    return false;
   }
 
   return true;
@@ -3957,7 +3531,7 @@ void VkRenderer::addNullLevel() {
 
 void VkRenderer::generateLevelVertexData() {
   generateLevelAABB();
-  generateLevelOctree();
+  generateLevelPhysicsAndNavigation();
   generateLevelWireframe();
   generateGroundTriangleData();
 
@@ -3998,31 +3572,38 @@ void VkRenderer::generateLevelAABB() {
   mRenderData.rdWorldSize = mWorldBoundaries->getSize();
   initOctree(mRenderData.rdOctreeThreshold, mRenderData.rdOctreeMaxDepth);
   initTriangleOctree(mRenderData.rdLevelOctreeThreshold, mRenderData.rdLevelOctreeMaxDepth);
-
-  glm::vec4 levelAABBColor = glm::vec4(0.0f, 1.0f, 0.5, 1.0f);
-  mLevelAABBMesh = mAllLevelAABB.getAABBLines(levelAABBColor);
-
-  if (!mLevelAABBMesh->vertices.empty()) {
-    mUploadToVBOTimer.start();
-    VertexBuffer::uploadData(mRenderData, mLevelAABBVertexBuffer, *mLevelAABBMesh);
-    mRenderData.rdUploadToVBOTime += mUploadToVBOTimer.stop();
-  }
 }
 
-void VkRenderer::generateLevelOctree() {
+void VkRenderer::generateLevelPhysicsAndNavigation() {
   mTriangleOctree->clear();
+#ifdef GAMEENGINE_PHYSX
+  std::vector<glm::vec3> physicsVertices;
+  std::vector<std::uint32_t> physicsIndices;
+#endif
 
   int index = 0;
   for (const auto& level : mModelInstCamData.micLevels) {
     if (level->getTriangleCount() == 0) {
       continue;
     }
-    Logger::log(1, "%s: generating octree data for level '%s'\n", __FUNCTION__, level->getLevelFileName().c_str());
+    Logger::log(1, "%s: generating PhysX and navigation data for level '%s'\n", __FUNCTION__, level->getLevelFileName().c_str());
     std::vector<VkMesh> levelMeshes = level->getLevelMeshes();
     glm::mat4 transformMat = level->getWorldTransformMatrix();
     glm::mat3 normalMat = level->getNormalTransformMatrix();
 
     for (const auto& mesh : levelMeshes) {
+#ifdef GAMEENGINE_PHYSX
+      const auto firstVertex = static_cast<std::uint32_t>(physicsVertices.size());
+      const bool mirrored = glm::determinant(glm::mat3(transformMat)) < 0.0f;
+      for (const auto& vertex : mesh.vertices) {
+        physicsVertices.emplace_back(transformMat * glm::vec4(glm::vec3(vertex.position), 1.0f));
+      }
+      for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+        physicsIndices.push_back(firstVertex + mesh.indices[i]);
+        physicsIndices.push_back(firstVertex + mesh.indices[i + (mirrored ? 2 : 1)]);
+        physicsIndices.push_back(firstVertex + mesh.indices[i + (mirrored ? 1 : 2)]);
+      }
+#endif
       for (int i = 0; i < mesh.indices.size(); i += 3) {
         MeshTriangle tri{};
         /* fix w component of position */
@@ -4056,6 +3637,10 @@ void VkRenderer::generateLevelOctree() {
       }
     }
   }
+
+#ifdef GAMEENGINE_PHYSX
+  mPhysX.setLevelGeometry(std::move(physicsVertices), std::move(physicsIndices));
+#endif
 
   mLevelOctreeMesh->vertices.clear();
 
@@ -4297,7 +3882,16 @@ void VkRenderer::setModeInWindowTitle() {
 }
 
 void VkRenderer::setAppMode(appMode newMode) {
+  if (mRenderData.rdApplicationMode != newMode) {
+    mMouseLock = false;
+    mMouseMove = false;
+  }
+  if (newMode == appMode::edit) {
+    updateControlledInstance(nullptr);
+    mPhysX.clear(true);
+  }
   mRenderData.rdApplicationMode = newMode;
+  userInterface.mHideEditor = newMode == appMode::play;
   setModeInWindowTitle();
   checkMouseEnable();
 }
@@ -4323,13 +3917,16 @@ void VkRenderer::toggleFullscreen() {
 }
 
 void VkRenderer::checkMouseEnable() {
-  if (mMouseLock || mMouseMove || mRenderData.rdApplicationMode != appMode::edit) {
+  if (mMouseLock || mMouseMove || mRenderData.rdApplicationMode == appMode::play) {
     glfwSetInputMode(mRenderData.rdWindow, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
     /* enable raw mode if possible */
     if (glfwRawMouseMotionSupported()) {
       glfwSetInputMode(mRenderData.rdWindow, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
     }
   } else {
+    if (glfwRawMouseMotionSupported()) {
+      glfwSetInputMode(mRenderData.rdWindow, GLFW_RAW_MOUSE_MOTION, GLFW_FALSE);
+    }
     glfwSetInputMode(mRenderData.rdWindow, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
   }
 }
@@ -4348,10 +3945,8 @@ void VkRenderer::handleKeyEvents(int key, int scancode, int action, int mods) {
     //----------------------------------------------------
 
     /* forward to ImGui only when in edit mode */
-  if (mRenderData.rdApplicationMode == appMode::edit) {
-    ImGuiIO& io = ImGui::GetIO();
-
-    /* hide from application if above ImGui window */
+  if (mRenderData.rdApplicationMode != appMode::play) {
+    const ImGuiIO& io = ImGui::GetIO();
     if (io.WantCaptureKeyboard || io.WantTextInput) {
       return;
     }
@@ -4388,13 +3983,6 @@ void VkRenderer::handleKeyEvents(int key, int scancode, int action, int mods) {
     mRenderData.rdShowControlsHelpRequest = true;
   }
 
-  if (mRenderData.rdApplicationMode == appMode::play) {
-      mUserInterface.mHideEditor = true;
-  }
-  else {
-      mUserInterface.mHideEditor = false;
-  }
-
   if (mRenderData.rdApplicationMode == appMode::edit) {
     /* instance edit modes */
     if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().instanceEditModeMove) == GLFW_PRESS) {
@@ -4412,8 +4000,10 @@ void VkRenderer::handleKeyEvents(int key, int scancode, int action, int mods) {
       mRenderData.rdInstanceEditMode = instanceEditMode::scale;
       mModelInstCamData.micSettingsContainer->applyChangeEditMode(mRenderData.rdInstanceEditMode, oldMode);
     }
+  }
 
-    /* undo/redo only in edit mode */
+  if (mRenderData.rdApplicationMode != appMode::play) {
+    /* Menu shortcuts are shared by Edit and View. */
     if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().undoLastOperation) == GLFW_PRESS &&
       (glfwGetKey(mRenderData.rdWindow, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS ||
       glfwGetKey(mRenderData.rdWindow, GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS)) {
@@ -4484,17 +4074,21 @@ void VkRenderer::handleKeyEvents(int key, int scancode, int action, int mods) {
 }
 
 void VkRenderer::handleMouseButtonEvents(int button, int action, int mods) {
-  /* forward to ImGui only when in edit mode */
-  if (mRenderData.rdApplicationMode == appMode::edit) {
+  const auto mode = mRenderData.rdApplicationMode;
+  if (mode == appMode::view) {
+    // ImGui's GLFW backend already receives View mouse events.
+    if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_RELEASE && mMouseLock) {
+      mMouseLock = false;
+      checkMouseEnable();
+      return;
+    }
+    if (ImGui::GetIO().WantCaptureMouse) return;
+  } else if (mode == appMode::edit) {
     ImGuiIO& io = ImGui::GetIO();
     if (button >= 0 && button < ImGuiMouseButton_COUNT) {
       io.AddMouseButtonEvent(button, action == GLFW_PRESS);
     }
-
-    /* hide from application if above ImGui window */
-    if (io.WantCaptureMouse || io.WantTextInput) {
-      return;
-    }
+    if (io.WantCaptureMouse || io.WantTextInput) return;
   }
 
   /* trigger selection when left button has been released */
@@ -4536,9 +4130,8 @@ void VkRenderer::handleMouseButtonEvents(int button, int action, int mods) {
   std::shared_ptr<Camera> camera = mModelInstCamData.micCameras.at(mModelInstCamData.micSelectedCamera);
   CameraSettings camSettings = camera->getCameraSettings();
 
-  /* mouse camera movement only in edit mode, or with a free cam in view mode  */
-  if (mRenderData.rdApplicationMode == appMode::edit ||
-    (mRenderData.rdApplicationMode == appMode::view && camSettings.csCamType == cameraType::free)) {
+  // Keep the cursor available for the View UI; hold RMB to look around.
+  if (mRenderData.rdApplicationMode != appMode::play) {
     /* move camera view while right button is hold   */
     if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS) {
       mMouseLock = true;
@@ -4546,8 +4139,10 @@ void VkRenderer::handleMouseButtonEvents(int button, int action, int mods) {
     }
     if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_RELEASE) {
       mMouseLock = false;
-      mModelInstCamData.micSettingsContainer->applyEditCameraSettings(camera, camSettings, mSavedCameraSettings);
-      setConfigDirtyFlag(true);
+      if (mRenderData.rdApplicationMode == appMode::edit) {
+        mModelInstCamData.micSettingsContainer->applyEditCameraSettings(camera, camSettings, mSavedCameraSettings);
+        setConfigDirtyFlag(true);
+      }
     }
   }
 
@@ -4561,7 +4156,7 @@ void VkRenderer::handleMousePositionEvents(double xPos, double yPos) {
     const int mouseMoveRelX = mouseX - mMouseXPos;
     const int mouseMoveRelY = mouseY - mMouseYPos;
 
-    // Auch bei einem späteren return die Mausposition aktualisieren.
+    // Auch bei einem spï¿½teren return die Mausposition aktualisieren.
     mMouseXPos = mouseX;
     mMouseYPos = mouseY;
 
@@ -4579,7 +4174,11 @@ void VkRenderer::handleMousePositionEvents(double xPos, double yPos) {
         }
     }
 
-    // Ausgewählte Kamera prüfen.
+    if (mRenderData.rdApplicationMode == appMode::view && !mMouseLock) {
+        return;
+    }
+
+    // Resolve the camera after filtering out mouse movement over the View UI.
     const int cameraIndex = mModelInstCamData.micSelectedCamera;
     const auto& cameras = mModelInstCamData.micCameras;
 
@@ -4607,7 +4206,7 @@ void VkRenderer::handleMousePositionEvents(double xPos, double yPos) {
 
     const bool isThirdPersonCamera = camSettings.csCamType == cameraType::thirdPerson;
 
-    const bool rotateCamera = mMouseLock || camSettings.csCamType == cameraType::thirdPerson;
+    const bool rotateCamera = mMouseLock || mRenderData.rdApplicationMode == appMode::play;
 
     if (rotateCamera) {
         camSettings.csViewAzimuth += mouseMoveRelX / 10.0f;
@@ -4631,27 +4230,13 @@ void VkRenderer::handleMousePositionEvents(double xPos, double yPos) {
 
     cam->setCameraSettings(camSettings);
 
-    // Ausgewählte Instanz prüfen, nachdem die Kamera aktualisiert wurde.
-    const int instanceIndex = mModelInstCamData.micSelectedInstance;
-    const auto& instances = mModelInstCamData.micAssimpInstances;
-
-    if (instanceIndex < 0 ||
-        static_cast<std::size_t>(instanceIndex) >= instances.size()) {
-        return;
-    }
-
-    auto currentInstance = instances.at(instanceIndex);
-
+    // Ausgewï¿½hlte Instanz prï¿½fen, nachdem die Kamera aktualisiert wurde.
+    const auto currentInstance = resolveMovementInstance();
     if (!currentInstance) {
         return;
     }
 
-    // Bisherige Sonderbehandlung von Index 0 beibehalten.
-    if (instanceIndex == 0) {
-        return;
-    }
-
-    // Instanzrotation außerhalb des Edit-Modus.
+    // Instanzrotation auï¿½erhalb des Edit-Modus.
     if (mRenderData.rdApplicationMode != appMode::edit &&
         !isThirdPersonCamera) {
         const float mouseXScaled = mouseMoveRelX / 10.0f;
@@ -4785,17 +4370,35 @@ void VkRenderer::handleMouseWheelEvents(double xOffset, double yOffset) {
   }
 }
 
+std::shared_ptr<AssimpInstance> VkRenderer::resolveMovementInstance() const {
+  const auto& instances = mModelInstCamData.micAssimpInstances;
+  const int index = mModelInstCamData.micSelectedInstance;
+  return index > 0 && static_cast<size_t>(index) < instances.size() ? instances[index] : nullptr;
+}
+
+void VkRenderer::updateControlledInstance(const std::shared_ptr<AssimpInstance>& instance) {
+  const auto previous = mControlledInstance.lock();
+  if (previous == instance) return;
+  if (previous) {
+    previous->stopInstance();
+    if (mModelInstCamData.micStopFootstepCallbackFunction) {
+      mModelInstCamData.micStopFootstepCallbackFunction();
+    }
+  }
+  mControlledInstance = instance;
+}
+
 void VkRenderer::handleMovementKeys(float deltaTime) {
   mRenderData.rdMoveForward = 0;
   mRenderData.rdMoveRight = 0;
   mRenderData.rdMoveUp = 0;
 
-  /* forward to ImGui only when in edit mode */
-  if (mRenderData.rdApplicationMode == appMode::edit) {
+  if (mRenderData.rdApplicationMode != appMode::play) {
     ImGuiIO& io = ImGui::GetIO();
 
     /* hide from application if above ImGui window */
     if (io.WantCaptureKeyboard || io.WantTextInput) {
+      updateControlledInstance(nullptr);
       return;
     }
   }
@@ -4820,10 +4423,12 @@ void VkRenderer::handleMovementKeys(float deltaTime) {
       return;
   }
 
+  const auto currentInstance = resolveMovementInstance();
+
   /* camera movement */
   CameraSettings camSettings = cam->getCameraSettings();
   if (mRenderData.rdApplicationMode == appMode::edit ||
-      (mRenderData.rdApplicationMode == appMode::view && camSettings.csCamType == cameraType::free)) {
+      (mRenderData.rdApplicationMode == appMode::view && camSettings.csCamType == cameraType::free && !currentInstance)) {
     if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().forward) == GLFW_PRESS) {
       mRenderData.rdMoveForward += 4;
     }
@@ -4855,14 +4460,9 @@ void VkRenderer::handleMovementKeys(float deltaTime) {
   }
 
   /* instance movement */
-  const int instanceIndex = mModelInstCamData.micSelectedInstance;
-  const auto& instances = mModelInstCamData.micAssimpInstances;
+  if (!currentInstance) {
 
-  if (instanceIndex < 0 ||
-      static_cast<std::size_t>(instanceIndex) >= instances.size() ||
-      !instances.at(instanceIndex)) {
-
-      // Ohne ausgewählte Instanz auch Schrittgeräusche stoppen.
+      // Ohne ausgewï¿½hlte Instanz auch Schrittgerï¿½usche stoppen.
       if (mModelInstCamData.micStopFootstepCallbackFunction) {
           mModelInstCamData.micStopFootstepCallbackFunction();
       }
@@ -4870,666 +4470,174 @@ void VkRenderer::handleMovementKeys(float deltaTime) {
       return;
   }
 
-  auto currentInstance = instances.at(instanceIndex);
+  const bool thirdPerson = camSettings.csCamType == cameraType::thirdPerson ||
+      camSettings.csCamType == cameraType::thirdPerson_editMode;
+  if (mRenderData.rdApplicationMode != appMode::edit) {
+    /* reset state to idle in every frame first */
+    moveState state = moveState::idle;
+    moveState nextState = moveState::idle;
+    moveDirection dir = moveDirection::none;
 
-  if (mRenderData.rdApplicationMode != appMode::edit && camSettings.csCamType != cameraType::free) {
-    if (mModelInstCamData.micSelectedInstance > 0) {
-      /* reset state to idle in every frame first */
-      moveState state = moveState::idle;
-      moveState nextState = moveState::idle;
-      moveDirection dir = moveDirection::none;
+    float forwardInput = 0.0f;
+    float rightInput = 0.0f;
 
-      float forwardInput = 0.0f;
-      float rightInput = 0.0f;
+    /* then check for movement and actions */
+    if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().left) == GLFW_PRESS) {
+        rightInput -= 1.0f;
+        state = moveState::walk;
+        if (!thirdPerson) {
+            dir |= moveDirection::left;
+        } 
+    }
+    if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().right) == GLFW_PRESS) {
+        rightInput += 1.0f;
+        state = moveState::walk;
+        if (!thirdPerson) {
+            dir |= moveDirection::right;
+        }
+    }
 
-      /* then check for movement and actions */
-      if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().left) == GLFW_PRESS) {
-          rightInput -= 1.0f;
-          state = moveState::walk;
-          if (camSettings.csCamType != cameraType::thirdPerson) {
-              dir |= moveDirection::left;
-          } 
-      }
-      if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().right) == GLFW_PRESS) {
-          rightInput += 1.0f;
-          state = moveState::walk;
-          if (camSettings.csCamType != cameraType::thirdPerson) {
-              dir |= moveDirection::right;
-          }
-      }
+    if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().forward) == GLFW_PRESS) {
+        forwardInput += 1.0f;
+        state = moveState::walk;
+        if (!thirdPerson) {
+            dir |= moveDirection::forward;
+        }
+    }
+    
+    if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().backward) == GLFW_PRESS) {
+        forwardInput -= 1.0f;
+        state = moveState::walk;
+        if (!thirdPerson) {
+            dir |= moveDirection::back;
+        }
+    }
+    
+    const auto& bindings = gControls.getKeyBindings();
 
-      if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().forward) == GLFW_PRESS) {
-          forwardInput += 1.0f;
-          state = moveState::walk;
-          if (camSettings.csCamType != cameraType::thirdPerson) {
-              dir |= moveDirection::forward;
-          }
-      }
-      
-      if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().backward) == GLFW_PRESS) {
-          forwardInput -= 1.0f;
-          state = moveState::walk;
-          if (camSettings.csCamType != cameraType::thirdPerson) {
-              dir |= moveDirection::back;
-          }
-      }
-      
-      const auto& bindings = gControls.getKeyBindings();
+    const bool sprintPressed =
+        glfwGetKey(mRenderData.rdWindow, bindings.speedUpMovement_1) == GLFW_PRESS ||
+        glfwGetKey(mRenderData.rdWindow, bindings.speedUpMovement_2) == GLFW_PRESS;
 
-      const bool sprintPressed =
-          glfwGetKey(mRenderData.rdWindow, bindings.speedUpMovement_1) == GLFW_PRESS ||
-          glfwGetKey(mRenderData.rdWindow, bindings.speedUpMovement_2) == GLFW_PRESS;
+    const bool moving = forwardInput != 0.0f || rightInput != 0.0f;
+    state = moving ? (sprintPressed ? moveState::run : moveState::walk) : moveState::idle;
 
-      const bool moving = forwardInput != 0.0f || rightInput != 0.0f;
-      state = moving ? (sprintPressed ? moveState::run : moveState::walk) : moveState::idle;
+    if (thirdPerson) {
+        glm::vec3 worldMoveDirection =
+            mModelInstCamData.micCameras.at(mModelInstCamData.micSelectedCamera)->mViewDirection * forwardInput +
+            mModelInstCamData.micCameras.at(mModelInstCamData.micSelectedCamera)->mRightDirection * rightInput;
+        worldMoveDirection.y = 0.0f;
 
-      if (camSettings.csCamType == cameraType::thirdPerson) {
-          glm::vec3 worldMoveDirection =
-              mModelInstCamData.micCameras.at(mModelInstCamData.micSelectedCamera)->mViewDirection * forwardInput +
-              mModelInstCamData.micCameras.at(mModelInstCamData.micSelectedCamera)->mRightDirection * rightInput;
+        const float moveLengthSquared =
+            glm::dot(worldMoveDirection, worldMoveDirection);
 
-          const float moveLengthSquared =
-              glm::dot(worldMoveDirection, worldMoveDirection);
+        if (moveLengthSquared > 0.0001f) {
+            worldMoveDirection /= std::sqrt(moveLengthSquared);
 
-          if (moveLengthSquared > 0.0001f) {
-              worldMoveDirection /= std::sqrt(moveLengthSquared);
+            // Die Geh-/Laufanimation erhï¿½lt eine gï¿½ltige Bewegungsrichtung.
+            dir |= moveDirection::forward;
 
-              // Die Geh-/Laufanimation erhält eine gültige Bewegungsrichtung.
-              dir |= moveDirection::forward;
+            const float targetYaw = glm::degrees(
+                std::atan2(worldMoveDirection.x, worldMoveDirection.z)
+            );
 
-              const float targetYaw = glm::degrees(
-                  std::atan2(worldMoveDirection.x, worldMoveDirection.z)
-              );
+            glm::vec3 rotation = currentInstance->getRotation();
+            const float angleDifference =
+                std::remainder(targetYaw - rotation.y, 360.0f);
 
-              glm::vec3 rotation = currentInstance->getRotation();
-              const float angleDifference =
-                  std::remainder(targetYaw - rotation.y, 360.0f);
+            constexpr float turnSpeed = 8.0f;
+            const float turnAmount =
+                std::clamp(turnSpeed * deltaTime, 0.0f, 1.0f);
 
-              constexpr float turnSpeed = 8.0f;
-              const float turnAmount =
-                  std::clamp(turnSpeed * deltaTime, 0.0f, 1.0f);
+            rotation.y += angleDifference * turnAmount;
+            currentInstance->rotateInstance(rotation);
+        }
+    }
 
-              rotation.y += angleDifference * turnAmount;
-              currentInstance->rotateInstance(rotation);
-          }
-      }
+    currentInstance->updateInstanceState(state, dir);
 
-      currentInstance->updateInstanceState(state, dir);
-
-      if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().moveStateRoll) == GLFW_PRESS) {
-        nextState = moveState::roll;
-      }
-      if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().moveStatePunch) == GLFW_PRESS) {
-        nextState = moveState::punch;
-      }
-      if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().moveStateKick) == GLFW_PRESS) {
-        nextState = moveState::kick;
-      }
-      if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().moveStateWave) == GLFW_PRESS) {
-        nextState = moveState::wave;
-      }
-      if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().moveStateInteract) == GLFW_PRESS) {
-        nextState = moveState::interact;
-        if (mRenderData.rdInteraction) {
-          if (mRenderData.rdInteractWithInstanceId > 0) {
-            mBehaviorManager->addEvent(getInstanceById(mRenderData.rdInteractWithInstanceId), nodeEvent::interaction);
-          }
+    if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().moveStateRoll) == GLFW_PRESS) {
+      nextState = moveState::roll;
+    }
+    if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().moveStatePunch) == GLFW_PRESS) {
+      nextState = moveState::punch;
+    }
+    if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().moveStateKick) == GLFW_PRESS) {
+      nextState = moveState::kick;
+    }
+    if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().moveStateWave) == GLFW_PRESS) {
+      nextState = moveState::wave;
+    }
+    if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().moveStateInteract) == GLFW_PRESS) {
+      nextState = moveState::interact;
+      if (mRenderData.rdInteraction) {
+        if (mRenderData.rdInteractWithInstanceId > 0) {
+          mBehaviorManager->addEvent(getInstanceById(mRenderData.rdInteractWithInstanceId), nodeEvent::interaction);
         }
       }
-      if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().moveStatePick) == GLFW_PRESS) {
-        nextState = moveState::pick;
-      }
-      if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().moveStateJumpOrHop) == GLFW_PRESS) {
-        if (state == moveState::walk || state == moveState::run) {
-          nextState = moveState::jump;
-        } else {
-          nextState = moveState::hop;
-        }
-      }
-      currentInstance->setNextInstanceState(nextState);
-
-      /* run and walk soundsteps */
-      if (currentInstance->getAnimState() == animationState::playIdleWalkRun &&
-        mRenderData.rdApplicationMode == appMode::view || mRenderData.rdApplicationMode == appMode::play &&
-        (camSettings.csCamType == cameraType::firstPerson || camSettings.csCamType == cameraType::thirdPerson) &&
-        cam->getInstanceToFollow() && currentInstance == cam->getInstanceToFollow()) {
-        switch (state) {
-          case moveState::run:
-            mModelInstCamData.micPlayRunFootstepCallbackFunction();
-            break;
-          case moveState::walk:
-            mModelInstCamData.micPlayWalkFootstepCallbackFunction();
-            break;
-          default:
-            mModelInstCamData.micStopFootstepCallbackFunction();
-            break;
-        }
+    }
+    if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().moveStatePick) == GLFW_PRESS) {
+      nextState = moveState::pick;
+    }
+    if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().moveStateJumpOrHop) == GLFW_PRESS) {
+      if (state == moveState::walk || state == moveState::run) {
+        nextState = moveState::jump;
       } else {
-        mModelInstCamData.micStopFootstepCallbackFunction();
+        nextState = moveState::hop;
       }
     }
-  }
-}
-
-bool VkRenderer::createAABBLookup(std::shared_ptr<AssimpModel> model) {
-  const int LOOKUP_SIZE = 1023;
-
-  /* we use a single instance per clip */
-  size_t numberOfClips = model->getAnimClips().size();
-  size_t numberOfBones = model->getBoneList().size();
-
-  /* we need valid model with triangles and animations */
-  if (numberOfClips > 0 && numberOfBones > 0 && model->getTriangleCount() > 0) {
-    Logger::log(1, "%s: playing animations for model %s\n", __FUNCTION__, model->getModelFileName().c_str());
-
-    size_t trsMatrixSize = LOOKUP_SIZE * numberOfClips * numberOfBones * 3 * sizeof(glm::vec4);
-    size_t bufferMatrixSize = LOOKUP_SIZE * numberOfClips * numberOfBones * sizeof(glm::mat4);
-
-    mPerInstanceAnimData.clear();
-    mPerInstanceAnimData.resize(LOOKUP_SIZE * numberOfClips);
-
-    /* play all animation steps */
-    size_t clipToStore = 0;
-    float timeScaleFactor = model->getMaxClipDuration() / static_cast<float>(LOOKUP_SIZE);
-    for (int lookups = 0; lookups < LOOKUP_SIZE; ++lookups) {
-      for (size_t i = 0; i < numberOfClips; ++i) {
-
-        PerInstanceAnimData animData{};
-        animData.firstAnimClipNum = i;
-        animData.secondAnimClipNum = 0;
-        animData.firstClipReplayTimestamp = lookups * timeScaleFactor;
-        animData.secondClipReplayTimestamp = 0.0f;
-        animData.blendFactor = 0.0f;
-
-        mPerInstanceAnimData.at(clipToStore + i) = animData;
-      }
-      clipToStore += numberOfClips;
-    }
-
-    /* we need to update descriptors after the upload if buffer size changed */
-    bool bufferResized = false;
-    mUploadToUBOTimer.start();
-    bufferResized = ShaderStorageBuffer::uploadSsboData(mRenderData, mPerInstanceAnimDataBuffer, mPerInstanceAnimData);
-    mRenderData.rdUploadToUBOTime += mUploadToUBOTimer.stop();
-
-    /* resize SSBO if needed */
-    bufferResized |= ShaderStorageBuffer::checkForResize(mRenderData, mShaderBoneMatrixBuffer, bufferMatrixSize);
-    bufferResized |= ShaderStorageBuffer::checkForResize(mRenderData, mShaderTRSMatrixBuffer, trsMatrixSize);
-
-    if (bufferResized) {
-      updateDescriptorSets();
-      updateComputeDescriptorSets();
-    }
-
-    /* record compute commands */
-    VkResult result = vkResetFences(mRenderData.rdVkbDevice.device, 1, &mRenderData.rdComputeFence);
-    if (result != VK_SUCCESS) {
-      Logger::log(1, "%s error: compute fence reset failed (error: %i)\n", __FUNCTION__, result);
-      return false;
-    }
-
-    if (!CommandBuffer::reset(mRenderData.rdComputeCommandBuffer, 0)) {
-      Logger::log(1, "%s error: failed to reset compute command buffer\n", __FUNCTION__);
-      return false;
-    }
-
-    if (!CommandBuffer::beginSingleShot(mRenderData.rdComputeCommandBuffer)) {
-      Logger::log(1, "%s error: failed to begin compute command buffer\n", __FUNCTION__);
-      return false;
-    }
-
-    /* do all calculations at once... may be undefined behavior */
-    // runComputeShaders(model, numberOfClips * LOOKUP_SIZE, 0, 0, true);
-
-    uint32_t computeShaderClipOffset = 0;
-    uint32_t computeShaderInstanceOffset = 0;
-    for (int lookups = 0; lookups < LOOKUP_SIZE; ++lookups) {
-      runComputeShaders(model, numberOfClips, computeShaderClipOffset, computeShaderInstanceOffset, true);
-
-      computeShaderClipOffset += numberOfClips * numberOfBones;
-      computeShaderInstanceOffset += numberOfClips;
-    }
-
-    if (!CommandBuffer::end(mRenderData.rdComputeCommandBuffer)) {
-      Logger::log(1, "%s error: failed to end compute command buffer\n", __FUNCTION__);
-      return false;
-    }
-
-    /* submit compute commands */
-    VkSubmitInfo computeSubmitInfo{};
-    computeSubmitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    computeSubmitInfo.commandBufferCount = 1;
-    computeSubmitInfo.pCommandBuffers = &mRenderData.rdComputeCommandBuffer;
-
-    result = vkQueueSubmit(mRenderData.rdComputeQueue, 1, &computeSubmitInfo, mRenderData.rdComputeFence);
-    if (result != VK_SUCCESS) {
-      Logger::log(1, "%s error: failed to submit compute command buffer (%i)\n", __FUNCTION__, result);
-      return false;
-    };
-
-    /* we must wait for the compute shaders to finish before we can read the bone data */
-    result = vkWaitForFences(mRenderData.rdVkbDevice.device, 1, &mRenderData.rdComputeFence, VK_TRUE, UINT64_MAX);
-    if (result != VK_SUCCESS) {
-      Logger::log(1, "%s error: waiting for compute fence failed (error: %i)\n", __FUNCTION__, result);
-      return false;
-    }
-
-    /* extract bone matrix from SSBO */
-    mDownloadFromUBOTimer.start();
-    std::vector<glm::mat4> boneMatrix = ShaderStorageBuffer::getSsboDataMat4(mRenderData, mShaderBoneMatrixBuffer,
-      0, LOOKUP_SIZE * numberOfClips * numberOfBones);
-    mRenderData.rdDownloadFromUBOTime += mDownloadFromUBOTimer.stop();
-
-    /* our axis aligned bounding box */
-    AABB aabb;
-
-    std::vector<std::vector<AABB>> aabbLookups;
-    aabbLookups.resize(numberOfClips);
-
-    /* some models have a scaling set here... */
-    glm::mat4 rootTransformMat = glm::transpose(model->getRootTranformationMatrix());
-
-    /* and loop over clips and bones */
-    size_t offset = 0;
-    for (int lookups = 0; lookups < LOOKUP_SIZE; ++lookups) {
-      for (size_t i = 0; i < numberOfClips; ++i) {
-        /* add first point */
-        glm::vec3 bonePos = (rootTransformMat * boneMatrix.at(offset + numberOfBones * i))[3];
-        aabb.create(bonePos);
-
-        /* extend AABB for other points */
-        for (size_t j = 1; j < numberOfBones; ++j) {
-          /* Shader:  uint index = node + numberOfBones * instance; */
-          glm::vec3 bonePos = (rootTransformMat * boneMatrix.at(offset + numberOfBones * i + j))[3];
-          aabb.addPoint(bonePos);
-        }
-
-        /* add all animation frames for the current clip */
-        aabbLookups.at(i).emplace_back(aabb);
-      }
-      offset += numberOfClips * numberOfBones;
-    }
-
-    model->setAABBLookup(aabbLookups);
-  }
-
-  return true;
-}
-
-bool VkRenderer::checkForInstanceCollisions() {
-  /* get bounding box intersections */
-  mModelInstCamData.micInstanceCollisions = mOctree->findAllIntersections();
-
-  /* save bounding box collisions of non-animated instances */
-  std::set<std::pair<int, int>> nonAnimatedCollisions{};
-  for (const auto& instancePair : mModelInstCamData.micInstanceCollisions) {
-    if (!mModelInstCamData.micAssimpInstances.at(instancePair.first)->getModel()->hasAnimations() ||
-        !mModelInstCamData.micAssimpInstances.at(instancePair.second)->getModel()->hasAnimations()) {
-      nonAnimatedCollisions.insert(instancePair);
-    }
-  }
-
-  if (mRenderData.rdCheckCollisions == collisionChecks::boundingSpheres) {
-    mBoundingSpheresPerInstance.clear();
-
-    /* calculate collision spheres per model */
-    std::map<std::string, std::set<int>> modelToInstanceMapping;
-
-    for (const auto& instancePairs : mModelInstCamData.micInstanceCollisions) {
-      modelToInstanceMapping[mModelInstCamData.micAssimpInstances.at(instancePairs.first)->getModel()->getModelFileName()].insert(instancePairs.first);
-      modelToInstanceMapping[mModelInstCamData.micAssimpInstances.at(instancePairs.second)->getModel()->getModelFileName()].insert(instancePairs.second);
-    }
-
-    /* count total number of spheres to calculate */
-    int totalSpheres = 0;
-    for (const auto& collisionInstances : modelToInstanceMapping) {
-      std::shared_ptr<AssimpModel> model = getModel(collisionInstances.first);
-      if (!model->hasAnimations()) {
-        continue;
-      }
-
-      std::string modelName = model->getModelFileName();
-      std::vector<std::shared_ptr<AssimpInstance>> instances = mModelInstCamData.micAssimpInstancesPerModel[modelName];
-
-      size_t numberOfBones = model->getBoneList().size();
-      size_t numInstances = instances.size();
-
-      size_t numberOfSpheres = numInstances * numberOfBones;
-
-      totalSpheres += numberOfSpheres;
-    }
-
-    /* resize SSBO if needed */
-    bool bufferResized = ShaderStorageBuffer::checkForResize(mRenderData, mBoundingSphereBuffer, totalSpheres * sizeof(glm::vec4));
-
-    if (bufferResized) {
-      updateSphereComputeDescriptorSets();
-    }
-
-    int sphereModelOffset = 0;
-    for (const auto& collisionInstances : modelToInstanceMapping) {
-      std::shared_ptr<AssimpModel> model = getModel(collisionInstances.first);
-      if (!model->hasAnimations()) {
-        continue;
-      }
-
-      size_t numInstances = collisionInstances.second.size();
-      std::vector<int> instanceIds = std::vector(collisionInstances.second.begin(), collisionInstances.second.end());
-
-      size_t numberOfBones = model->getBoneList().size();
-
-      size_t numberOfSpheres = numInstances * numberOfBones;
-      size_t trsMatrixSize = numInstances * numberOfBones * 3 * sizeof(glm::vec4);
-      size_t bufferMatrixSize = numInstances * numberOfBones * sizeof(glm::mat4);
-
-      /* Vulkan needs separate buffers */
-      mSphereWorldPosMatrices.clear();
-      mSphereWorldPosMatrices.resize(numInstances);
-
-      mSpherePerInstanceAnimData.clear();
-      mSpherePerInstanceAnimData.resize(numInstances);
-
-      for (size_t i = 0; i < numInstances; ++i) {
-        InstanceSettings instSettings = mModelInstCamData.micAssimpInstances.at(instanceIds.at(i))->getInstanceSettings();
-
-        PerInstanceAnimData animData{};
-        animData.firstAnimClipNum = instSettings.isFirstAnimClipNr;
-        animData.secondAnimClipNum = instSettings.isSecondAnimClipNr;
-        animData.firstClipReplayTimestamp = instSettings.isFirstClipAnimPlayTimePos;
-        animData.secondClipReplayTimestamp = instSettings.isSecondClipAnimPlayTimePos;
-        animData.blendFactor = instSettings.isAnimBlendFactor;
-
-        mSpherePerInstanceAnimData.at(i) = animData;
-
-        mSphereWorldPosMatrices.at(i) = mModelInstCamData.micAssimpInstances.at(instanceIds.at(i))->getWorldTransformMatrix();
-      }
-
-      /* we need to update descriptors after the upload if buffer size changed */
-      bool bufferResized = false;
-      mUploadToUBOTimer.start();
-      bufferResized =  ShaderStorageBuffer::uploadSsboData(mRenderData, mSpherePerInstanceAnimDataBuffer, mSpherePerInstanceAnimData);
-      bufferResized |= ShaderStorageBuffer::uploadSsboData(mRenderData, mSphereModelRootMatrixBuffer, mSphereWorldPosMatrices);
-      mRenderData.rdUploadToUBOTime += mUploadToUBOTimer.stop();
-
-      /* resize SSBO if needed */
-      bufferResized |= ShaderStorageBuffer::checkForResize(mRenderData, mSphereBoneMatrixBuffer, bufferMatrixSize);
-      bufferResized |= ShaderStorageBuffer::checkForResize(mRenderData, mSphereTRSMatrixBuffer, trsMatrixSize);
-
-      if (bufferResized) {
-        updateDescriptorSets();
-        updateSphereComputeDescriptorSets();
-      }
-
-      /* in case data was changed */
-      model->updateBoundingSphereAdjustments(mRenderData);
-
-      /* record compute commands */
-      VkResult result = vkResetFences(mRenderData.rdVkbDevice.device, 1, &mRenderData.rdComputeFence);
-      if (result != VK_SUCCESS) {
-        Logger::log(1, "%s error: compute fence reset failed (error: %i)\n", __FUNCTION__, result);
-        return false;
-      }
-
-      if (!CommandBuffer::reset(mRenderData.rdComputeCommandBuffer, 0)) {
-        Logger::log(1, "%s error: failed to reset compute command buffer\n", __FUNCTION__);
-        return false;
-      }
-
-      if (!CommandBuffer::beginSingleShot(mRenderData.rdComputeCommandBuffer)) {
-        Logger::log(1, "%s error: failed to begin compute command buffer\n", __FUNCTION__);
-        return false;
-      }
-
-      runBoundingSphereComputeShaders(model, numInstances, sphereModelOffset);
-      sphereModelOffset += numberOfSpheres;
-
-      if (!CommandBuffer::end(mRenderData.rdComputeCommandBuffer)) {
-        Logger::log(1, "%s error: failed to end compute command buffer\n", __FUNCTION__);
-        return false;
-      }
-
-      /* submit compute commands */
-      VkSubmitInfo computeSubmitInfo{};
-      computeSubmitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-      computeSubmitInfo.commandBufferCount = 1;
-      computeSubmitInfo.pCommandBuffers = &mRenderData.rdComputeCommandBuffer;
-
-      result = vkQueueSubmit(mRenderData.rdComputeQueue, 1, &computeSubmitInfo, mRenderData.rdComputeFence);
-      if (result != VK_SUCCESS) {
-        Logger::log(1, "%s error: failed to submit compute command buffer (%i)\n", __FUNCTION__, result);
-        return false;
-      };
-
-      /* we must wait for the compute shaders to finish before we can read the bone data */
-      result = vkWaitForFences(mRenderData.rdVkbDevice.device, 1, &mRenderData.rdComputeFence, VK_TRUE, UINT64_MAX);
-      if (result != VK_SUCCESS) {
-        Logger::log(1, "%s error: waiting for compute fence failed (error: %i)\n", __FUNCTION__, result);
-        return false;
-      }
-
-    }
-
-    /* read sphere SSBO */
-    mDownloadFromUBOTimer.start();
-    std::vector<glm::vec4> boundingSpheres = ShaderStorageBuffer::getSsboDataVec4(mRenderData, mBoundingSphereBuffer, totalSpheres);
-    mRenderData.rdDownloadFromUBOTime += mDownloadFromUBOTimer.stop();
-
-    sphereModelOffset = 0;
-    for (const auto& collisionInstances : modelToInstanceMapping) {
-      std::shared_ptr<AssimpModel> model = getModel(collisionInstances.first);
-      if (!model->hasAnimations()) {
-        continue;
-      }
-
-      size_t numInstances = collisionInstances.second.size();
-      std::vector<int> instanceIds = std::vector(collisionInstances.second.begin(), collisionInstances.second.end());
-
-      size_t numberOfBones = model->getBoneList().size();
-      size_t numberOfSpheres = numInstances * numberOfBones;
-
-      for (size_t i = 0; i < numInstances; ++i) {
-        InstanceSettings instSettings = mModelInstCamData.micAssimpInstances.at(instanceIds.at(i))->getInstanceSettings();
-        int instanceIndex = instSettings.isInstanceIndexPosition;
-        mBoundingSpheresPerInstance[instanceIndex].resize(numberOfBones);
-
-        std::copy(boundingSpheres.begin() + sphereModelOffset + i * numberOfBones,
-          boundingSpheres.begin() + sphereModelOffset + (i + 1) * numberOfBones,
-          mBoundingSpheresPerInstance[instanceIndex].begin());
-      }
-      sphereModelOffset += numberOfSpheres;
-    }
-
-    checkForBoundingSphereCollisions();
-  }
-
-  /* add up non-animated collisions */
-  mModelInstCamData.micInstanceCollisions.merge(nonAnimatedCollisions);
-
-  /* get (possibly cleaned) number of collisions */
-  mRenderData.rdNumberOfCollisions = mModelInstCamData.micInstanceCollisions.size();
-
-  if (mRenderData.rdCheckCollisions != collisionChecks::none) {
-    reactToInstanceCollisions();
-  }
-  return true;
-}
-
-void VkRenderer::checkForLevelCollisions() {
-    mLevelCollidingTriangleMesh->vertices.clear();
-
-    for (const auto& instance : mModelInstCamData.micAssimpInstances) {
-        InstanceSettings instSettings = instance->getInstanceSettings();
-        if (instSettings.isInstanceIndexPosition == 0) {
-            continue;
-        }
-        mRenderData.rdNumberOfCollidingTriangles += instSettings.isCollidingTriangles.size();
-
-        instance->setCurrentGroundTriangleIndex(-1);
-        for (const auto& tri : instSettings.isCollidingTriangles) {
-            glm::vec3 vertexColor = glm::vec3(1.0f, 1.0f, 1.0f);
-
-            /* check for slope */
-            bool isWalkable = false;
-
-            if (glm::dot(tri.normal, glm::vec3(0.0f, 1.0f, 0.0f)) >= std::cos(glm::radians(mRenderData.rdMaxLevelGroundSlopeAngle))) {
-                isWalkable = true;
-                /* find triangle we are walking on */
-                AABB instanceAABB = instance->getModel()->getAABB(instSettings);
-                float instanceHeight = instanceAABB.getMaxPos().y - instanceAABB.getMinPos().y;
-                float instanceHalfHeight = instanceHeight / 2.0f;
-                std::optional<glm::vec3> result = Tools::rayTriangleIntersection(instSettings.isWorldPosition +
-                    glm::vec3(0.0f, instanceHalfHeight, 0.0f), glm::vec3(0.0f, -instanceHeight, 0.0f), tri);
-                if (result.has_value()) {
-                    instance->setCurrentGroundTriangleIndex(tri.index);
-                }
-            }
-
-            /* stair handling */
-            bool isStair = false;
-            AABB triangleAABB;
-            triangleAABB.create(tri.points.at(0));
-            triangleAABB.addPoint(tri.points.at(1));
-            triangleAABB.addPoint(tri.points.at(2));
-
-            /* ignore triangles smaller than rdMaxStairHeight if they are on the foot of the instance */
-            if (triangleAABB.getMaxPos().y - triangleAABB.getMinPos().y < mRenderData.rdMaxStairstepHeight &&
-                triangleAABB.getMinPos().y > instSettings.isWorldPosition.y - mRenderData.rdMaxStairstepHeight &&
-                triangleAABB.getMaxPos().y < instSettings.isWorldPosition.y + mRenderData.rdMaxStairstepHeight) {
-                isStair = true;
-            }
-
-            /* check if upper bounds of structures are below foot level, offset max stair height high */
-            bool isBelowFootLevel = false;
-            if (triangleAABB.getMaxPos().y < instSettings.isWorldPosition.y + mRenderData.rdMaxStairstepHeight) {
-                isBelowFootLevel = true;
-            }
-
-            /* check if we have a ground triangle */
-            if (isWalkable || isStair || isBelowFootLevel) {
-                vertexColor = glm::vec3(0.0f, 0.0f, 1.0f);
-                mRenderData.rdNumberOfCollidingGroundTriangles++;
-            }
-            else {
-                vertexColor = glm::vec3(1.0f, 0.0f, 0.0f);
-                /* fire wall collision event only when instance is on ground */
-                if (instSettings.isInstanceOnGround) {
-                    mModelInstCamData.micNodeEventCallbackFunction(instance, nodeEvent::instanceToLevelCollision);
-                }
-            }
-
-            if (mRenderData.rdDrawLevelCollisionTriangles) {
-                VkLineVertex vert;
-                vert.color = vertexColor;
-                /* move wireframe overdraw a bit above the planes */
-                vert.position = glm::vec4(tri.points.at(0) + tri.normal * 0.01f, 1.0f);
-                mLevelCollidingTriangleMesh->vertices.push_back(vert);
-                vert.position = glm::vec4(tri.points.at(1) + tri.normal * 0.01f, 1.0f);
-                mLevelCollidingTriangleMesh->vertices.push_back(vert);
-
-                vert.position = glm::vec4(tri.points.at(1) + tri.normal * 0.01f, 1.0f);
-                mLevelCollidingTriangleMesh->vertices.push_back(vert);
-                vert.position = glm::vec4(tri.points.at(2) + tri.normal * 0.01f, 1.0f);
-                mLevelCollidingTriangleMesh->vertices.push_back(vert);
-
-                vert.position = glm::vec4(tri.points.at(2) + tri.normal * 0.01f, 1.0f);
-                mLevelCollidingTriangleMesh->vertices.push_back(vert);
-                vert.position = glm::vec4(tri.points.at(0) + tri.normal * 0.01f, 1.0f);
-                mLevelCollidingTriangleMesh->vertices.push_back(vert);
-
-                mLineIndexCount += mLevelCollidingTriangleMesh->vertices.size();
-                mLineMesh->vertices.insert(mLineMesh->vertices.end(),
-                    mLevelCollidingTriangleMesh->vertices.begin(),
-                    mLevelCollidingTriangleMesh->vertices.end());
-            }
-        }
-    }
-}
-
-void VkRenderer::checkForBorderCollisions() {
-  for (const auto& instancesPerModel : mModelInstCamData.micAssimpInstancesPerModel) {
-    std::shared_ptr<AssimpModel> model = getModel(instancesPerModel.first);
-    /* non-animated models have no lookup data */
-    if (!model || !model->hasAnimations()) {
-      continue;
-    }
-
-    std::vector<std::shared_ptr<AssimpInstance>> instances = instancesPerModel.second;
-    for (size_t i = 0; i < instances.size(); ++i) {
-      InstanceSettings instSettings = instances.at(i)->getInstanceSettings();
-
-      /* check world borders */
-      AABB instanceAABB = model->getAABB(instSettings);
-      glm::vec3 minPos = instanceAABB.getMinPos();
-      glm::vec3 maxPos = instanceAABB.getMaxPos();
-      if (minPos.x < mWorldBoundaries->getFrontTopLeft().x || maxPos.x > mWorldBoundaries->getRight() ||
-          minPos.y < mWorldBoundaries->getFrontTopLeft().y || maxPos.y > mWorldBoundaries->getBottom() ||
-          minPos.z < mWorldBoundaries->getFrontTopLeft().z || maxPos.z > mWorldBoundaries->getBack()) {
-        mModelInstCamData.micNodeEventCallbackFunction(instances.at(i), nodeEvent::instanceToEdgeCollision);
-      }
-    }
-  }
-}
-
-void VkRenderer::checkForBoundingSphereCollisions() {
-  std::set<std::pair<int, int>> sphereCollisions{};
-
-  for (const auto& instancePairs : mModelInstCamData.micInstanceCollisions) {
-    int firstId = instancePairs.first;
-    int secondId = instancePairs.second;
-
-    /* brute force check of sphere vs sphere */
-    bool collisionDetected = false;
-
-    for (size_t first = 0; first < mBoundingSpheresPerInstance[firstId].size(); ++first) {
-      glm::vec4 firstSphereData = mBoundingSpheresPerInstance[firstId].at(first);
-      float firstRadius = firstSphereData.w;
-
-      /* no need to check disabled spheres */
-      if (firstRadius == 0.0f) {
-        continue;
-      }
-
-      glm::vec3 firstSpherePos = glm::vec3(firstSphereData.x, firstSphereData.y, firstSphereData.z);
-
-      for (size_t second = 0; second < mBoundingSpheresPerInstance[secondId].size(); ++second) {
-        glm::vec4 secondSphereData = mBoundingSpheresPerInstance[secondId].at(second);
-        float secondRadius = secondSphereData.w;
-
-        /* no need to check disabled spheres */
-        if (secondRadius == 0.0f) {
-          continue;
-        }
-
-        glm::vec3 secondSpherePos = glm::vec3(secondSphereData.x, secondSphereData.y, secondSphereData.z);
-
-        /* check for intersections  */
-        glm::vec3 centerDistance = firstSpherePos - secondSpherePos;
-        float centerDistanceSquared = glm::dot(centerDistance, centerDistance);
-
-        float sphereRadiusSum = firstRadius + secondRadius;
-        float sphereRadiusSumSquared = sphereRadiusSum * sphereRadiusSum;
-
-        /* flag as a hit and exit immediately */
-        if (centerDistanceSquared <= sphereRadiusSumSquared) {
-          collisionDetected = true;
+    currentInstance->setNextInstanceState(nextState);
+
+    /* run and walk soundsteps */
+    if (currentInstance->getAnimState() == animationState::playIdleWalkRun &&
+      mRenderData.rdApplicationMode != appMode::edit &&
+      (camSettings.csCamType == cameraType::firstPerson || camSettings.csCamType == cameraType::thirdPerson) &&
+      cam->getActiveFollowTarget() && currentInstance == cam->getActiveFollowTarget()) {
+      switch (state) {
+        case moveState::run:
+          mModelInstCamData.micPlayRunFootstepCallbackFunction();
           break;
-        }
+        case moveState::walk:
+          mModelInstCamData.micPlayWalkFootstepCallbackFunction();
+          break;
+        default:
+          mModelInstCamData.micStopFootstepCallbackFunction();
+          break;
       }
-
-      if (collisionDetected) {
-        break;
-      }
-    }
-
-    /* store collisions in set */
-    if (collisionDetected) {
-      sphereCollisions.insert({firstId, secondId});
+    } else {
+      mModelInstCamData.micStopFootstepCallbackFunction();
     }
   }
+}
 
-  /* replace collided instance data with new ones */
-  mModelInstCamData.micInstanceCollisions.clear();
-  mModelInstCamData.micInstanceCollisions.insert(sphereCollisions.begin(), sphereCollisions.end());
+std::optional<PhysXSceneQueryHit> VkRenderer::raycastSceneShapes(const glm::vec3& origin, const glm::vec3& direction,
+                                                                  float distance, const AssimpInstance* ignore) const {
+  return mPhysX.raycastSceneShapes(origin, direction, distance, ignore);
+}
+
+std::optional<PhysXHitZoneHit> VkRenderer::raycastHitZones(const glm::vec3& origin, const glm::vec3& direction,
+                                                           float distance, const AssimpInstance* ignore) const {
+  return mPhysX.raycastHitZones(origin, direction, distance, ignore);
+}
+
+void VkRenderer::updatePhysXContacts() {
+  mModelInstCamData.micInstanceCollisions = mPhysX.getInstanceContacts();
+  mRenderData.rdNumberOfCollisions = mModelInstCamData.micInstanceCollisions.size();
+  mRenderData.rdNumberOfTriggerOverlaps = mPhysX.getTriggerOverlaps().size();
+  const float slope = glm::cos(glm::radians(mRenderData.rdMaxLevelGroundSlopeAngle));
+  for (const auto& instance : mModelInstCamData.micAssimpInstances) {
+    if (!instance || instance->getInstanceIndexPosition() <= 0) continue;
+    const auto hit = mPhysX.groundBelow(instance.get());
+    const bool grounded = hit && hit->normal.y + 0.001f >= slope;
+    instance->setInstanceOnGround(grounded);
+    instance->setCurrentGroundTriangleIndex(grounded ? hit->triangleIndex : -1);
+    if (grounded) ++mRenderData.rdNumberOfCollidingGroundTriangles;
+    if (mPhysX.hasWallContact(instance.get(), slope)) {
+      ++mRenderData.rdNumberOfCollidingTriangles;
+      mModelInstCamData.micNodeEventCallbackFunction(instance, nodeEvent::instanceToLevelCollision);
+    }
+  }
+  reactToInstanceCollisions();
 }
 
 void VkRenderer::reactToInstanceCollisions() {
@@ -5560,7 +4668,7 @@ void VkRenderer::reactToInstanceCollisions() {
 }
 
 void VkRenderer::runComputeShaders(std::shared_ptr<AssimpModel> model, int numInstances,
-    uint32_t modelOffset, uint32_t instanceOffset, bool useEmptyBoneOffsets) {
+    uint32_t modelOffset, uint32_t instanceOffset) {
   uint32_t numberOfBones = static_cast<uint32_t>(model->getBoneList().size());
 
   /* node transformation */
@@ -5601,86 +4709,14 @@ void VkRenderer::runComputeShaders(std::shared_ptr<AssimpModel> model, int numIn
   vkCmdBindPipeline(mRenderData.rdComputeCommandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
     mRenderData.rdAssimpComputeMatrixMultPipeline);
 
-  if (useEmptyBoneOffsets) {
-    VkDescriptorSet &modelMatrixMultDescriptorSet = model->getMatrixMultEmptyOffsetDescriptorSet();
-    std::vector<VkDescriptorSet> matrixMultComputeSets =
-      { mRenderData.rdAssimpComputeMatrixMultDescriptorSet, modelMatrixMultDescriptorSet };
-    vkCmdBindDescriptorSets(mRenderData.rdComputeCommandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
-      mRenderData.rdAssimpComputeMatrixMultPipelineLayout, 0, static_cast<uint32_t>(matrixMultComputeSets.size()), matrixMultComputeSets.data(), 0, 0);
-  } else {
-    VkDescriptorSet &modelMatrixMultDescriptorSet = model->getMatrixMultDescriptorSet();
-    std::vector<VkDescriptorSet> matrixMultComputeSets =
-      { mRenderData.rdAssimpComputeMatrixMultDescriptorSet, modelMatrixMultDescriptorSet };
-    vkCmdBindDescriptorSets(mRenderData.rdComputeCommandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
-      mRenderData.rdAssimpComputeMatrixMultPipelineLayout, 0, static_cast<uint32_t>(matrixMultComputeSets.size()), matrixMultComputeSets.data(), 0, 0);
-  }
-
-  mUploadToUBOTimer.start();
-  mComputeModelData.pkModelOffset = modelOffset;
-  vkCmdPushConstants(mRenderData.rdComputeCommandBuffer, mRenderData.rdAssimpComputeMatrixMultPipelineLayout,
-    VK_SHADER_STAGE_COMPUTE_BIT, 0, static_cast<uint32_t>(sizeof(VkComputePushConstants)), &mComputeModelData);
-  mRenderData.rdUploadToUBOTime += mUploadToUBOTimer.stop();
-
-  vkCmdDispatch(mRenderData.rdComputeCommandBuffer, numberOfBones, static_cast<uint32_t>(std::ceil(numInstances / 32.0f)), 1);
-
-  /* memroy barrier after compute shader
-   * wait for bone matrix buffer to be written  */
-  VkMemoryBarrier boneMatrixBufferBarrier{};
-  boneMatrixBufferBarrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-  boneMatrixBufferBarrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-  boneMatrixBufferBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-
-  vkCmdPipelineBarrier(mRenderData.rdComputeCommandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1,
-    &boneMatrixBufferBarrier, 0, nullptr, 0, nullptr);
-}
-
-void VkRenderer::runBoundingSphereComputeShaders(std::shared_ptr<AssimpModel> model, int numInstances,
-    uint32_t modelOffset) {
-  uint32_t numberOfBones = static_cast<uint32_t>(model->getBoneList().size());
-
-  /* node transformation */
-  vkCmdBindPipeline(mRenderData.rdComputeCommandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
-    mRenderData.rdAssimpComputeTransformPipeline);
-
-  VkDescriptorSet &modelTransformDescriptorSet = model->getTransformDescriptorSet();
-  std::vector<VkDescriptorSet> transformComputeSets = { mRenderData.rdAssimpComputeSphereTransformDescriptorSet, modelTransformDescriptorSet };
-  vkCmdBindDescriptorSets(mRenderData.rdComputeCommandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
-    mRenderData.rdAssimpComputeTransformaPipelineLayout, 0, static_cast<uint32_t>(transformComputeSets.size()), transformComputeSets.data(), 0, 0);
-
-  mUploadToUBOTimer.start();
-  mComputeModelData.pkModelOffset = 0;
-  mComputeModelData.pkInstanceOffset = 0;
-  vkCmdPushConstants(mRenderData.rdComputeCommandBuffer, mRenderData.rdAssimpComputeTransformaPipelineLayout,
-    VK_SHADER_STAGE_COMPUTE_BIT, 0, static_cast<uint32_t>(sizeof(VkComputePushConstants)), &mComputeModelData);
-  mRenderData.rdUploadToUBOTime += mUploadToUBOTimer.stop();
-
-  vkCmdDispatch(mRenderData.rdComputeCommandBuffer, numberOfBones, static_cast<uint32_t>(std::ceil(numInstances / 32.0f)), 1);
-
-  /* memroy barrier between the compute shaders
-   * wait for TRS buffer to be written  */
-  VkMemoryBarrier trsBufferBarrier{};
-  trsBufferBarrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-  trsBufferBarrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-  trsBufferBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-
-  vkCmdPipelineBarrier(mRenderData.rdComputeCommandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1,
-    &trsBufferBarrier, 0, nullptr, 0, nullptr);
-
-  /* matrix multiplication */
-  vkCmdBindPipeline(mRenderData.rdComputeCommandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
-    mRenderData.rdAssimpComputeMatrixMultPipeline);
-
-  VkDescriptorSet &modelMatrixMultDescriptorSet = model->getMatrixMultEmptyOffsetDescriptorSet();
+  VkDescriptorSet &modelMatrixMultDescriptorSet = model->getMatrixMultDescriptorSet();
   std::vector<VkDescriptorSet> matrixMultComputeSets =
-    { mRenderData.rdAssimpComputeSphereMatrixMultDescriptorSet, modelMatrixMultDescriptorSet };
+    { mRenderData.rdAssimpComputeMatrixMultDescriptorSet, modelMatrixMultDescriptorSet };
   vkCmdBindDescriptorSets(mRenderData.rdComputeCommandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
     mRenderData.rdAssimpComputeMatrixMultPipelineLayout, 0, static_cast<uint32_t>(matrixMultComputeSets.size()), matrixMultComputeSets.data(), 0, 0);
 
   mUploadToUBOTimer.start();
-  mComputeModelData.pkModelOffset = 0;
-  mComputeModelData.pkInstanceOffset = 0;
+  mComputeModelData.pkModelOffset = modelOffset;
   vkCmdPushConstants(mRenderData.rdComputeCommandBuffer, mRenderData.rdAssimpComputeMatrixMultPipelineLayout,
     VK_SHADER_STAGE_COMPUTE_BIT, 0, static_cast<uint32_t>(sizeof(VkComputePushConstants)), &mComputeModelData);
   mRenderData.rdUploadToUBOTime += mUploadToUBOTimer.stop();
@@ -5697,34 +4733,6 @@ void VkRenderer::runBoundingSphereComputeShaders(std::shared_ptr<AssimpModel> mo
   vkCmdPipelineBarrier(mRenderData.rdComputeCommandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1,
     &boneMatrixBufferBarrier, 0, nullptr, 0, nullptr);
-
-  vkCmdBindPipeline(mRenderData.rdComputeCommandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
-                    mRenderData.rdAssimpComputeBoundingSpheresPipeline);
-
-  VkDescriptorSet &boundingSpheresDescriptorSet = model->getBoundingSphereDescriptorSet();
-  std::vector<VkDescriptorSet> boundingSphereComputeSets = { mRenderData.rdAssimpComputeBoundingSpheresDescriptorSet, boundingSpheresDescriptorSet };
-  vkCmdBindDescriptorSets(mRenderData.rdComputeCommandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
-    mRenderData.rdAssimpComputeBoundingSpheresPipelineLayout, 0, static_cast<uint32_t>(boundingSphereComputeSets.size()), boundingSphereComputeSets.data(), 0, 0);
-
-  mUploadToUBOTimer.start();
-  mComputeModelData.pkModelOffset = modelOffset;
-  mComputeModelData.pkInstanceOffset = 0;
-  vkCmdPushConstants(mRenderData.rdComputeCommandBuffer, mRenderData.rdAssimpComputeBoundingSpheresPipelineLayout,
-    VK_SHADER_STAGE_COMPUTE_BIT, 0, static_cast<uint32_t>(sizeof(VkComputePushConstants)), &mComputeModelData);
-  mRenderData.rdUploadToUBOTime += mUploadToUBOTimer.stop();
-
-  vkCmdDispatch(mRenderData.rdComputeCommandBuffer, numberOfBones, static_cast<uint32_t>(std::ceil(numInstances / 32.0f)), 1);
-
-  /* memroy barrier between the compute shaders
-   * wait for bounding sphere buffer to be written  */
-  VkMemoryBarrier boundingSphereBufferBarrier{};
-  boundingSphereBufferBarrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-  boundingSphereBufferBarrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-  boundingSphereBufferBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-
-  vkCmdPipelineBarrier(mRenderData.rdComputeCommandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1,
-    &boundingSphereBufferBarrier, 0, nullptr, 0, nullptr);
 }
 
 bool VkRenderer::runIKComputeShaders(std::shared_ptr<AssimpModel> model, int numInstances, uint32_t modelOffset) {
@@ -6070,16 +5078,15 @@ void VkRenderer::drawAABBs(std::vector<std::shared_ptr<AssimpInstance>> instance
   mAABBMesh->vertices.resize(instances.size() * instanceAABB.getAABBLines(aabbColor)->vertices.size());
 
   for (size_t i = 0; i < instances.size(); ++i) {
-    InstanceSettings instSettings = instances.at(i)->getInstanceSettings();
 
     /* skip null instance */
-    if (instSettings.isInstanceIndexPosition == 0) {
+    if (instances.at(i)->getInstanceIndexPosition() == 0) {
       continue;
     }
 
     std::shared_ptr<AssimpModel> model = instances.at(i)->getModel();
 
-    instanceAABB = model->getAABB(instSettings);
+    instanceAABB = model->getVisualBounds(instances.at(i)->getWorldTransformMatrix());
     aabbLineMesh = instanceAABB.getAABBLines(aabbColor);
 
     if (aabbLineMesh) {
@@ -6100,14 +5107,12 @@ void VkRenderer::resetLevelData() {
   mRenderData.rdWorldStartPos = mWorldBoundaries->getFrontTopLeft();
   mRenderData.rdWorldSize = mWorldBoundaries->getSize();
   initOctree(mRenderData.rdOctreeThreshold, mRenderData.rdOctreeMaxDepth);
-  initTriangleOctree(mRenderData.rdOctreeThreshold, mRenderData.rdOctreeMaxDepth);
+  initTriangleOctree(mRenderData.rdLevelOctreeThreshold, mRenderData.rdLevelOctreeMaxDepth);
 
-  mRenderData.rdDrawLevelAABB = false;
   mRenderData.rdDrawLevelWireframe = false;
   mRenderData.rdDrawLevelWireframeMiniMap = false;
   mRenderData.rdDrawLevelOctree = false;
-  mRenderData.rdDrawLevelCollisionTriangles = false;
-  mRenderData.rdEnableSimpleGravity = false;
+  mRenderData.rdEnablePhysXGravity = false;
 
   mRenderData.rdMaxLevelGroundSlopeAngle = 0.0f;
   mRenderData.rdLevelOctreeThreshold = 10;
@@ -6118,6 +5123,7 @@ void VkRenderer::resetLevelData() {
 
   mRenderData.rdDrawNeighborTriangles = false;
   mRenderData.rdDrawGroundTriangles = false;
+  mRenderData.rdDrawPhysXContactTriangles = false;
   mRenderData.rdDrawInstancePaths = false;
 
   mRenderData.rdEnableNavigation = false;
@@ -6155,450 +5161,141 @@ void VkRenderer::resetLevelData() {
   }
 }
 
-void VkRenderer::drawCollisionDebug() {
-    if (mModelInstCamData.micSelectedInstance > 0) {
-        /* draw AABB lines and bounding sphere of selected instance */
-        if (mRenderData.rdDrawCollisionAABBs == collisionDebugDraw::colliding ||
-            mRenderData.rdDrawCollisionAABBs == collisionDebugDraw::all ||
-            mRenderData.rdDrawCollisionAABBs == collisionDebugDraw::selected) {
-            std::set<int> uniqueInstanceIds;
+void VkRenderer::drawPhysXContactTriangles() {
+#ifdef GAMEENGINE_PHYSX
+  if (!mRenderData.rdDrawPhysXContactTriangles) return;
 
-            for (const auto& colliding : mModelInstCamData.micInstanceCollisions) {
-                uniqueInstanceIds.insert(colliding.first);
-                uniqueInstanceIds.insert(colliding.second);
-            }
+  const auto triangles = mPhysX.getContactTriangles();
+  if (triangles.empty()) return;
 
-            std::vector<std::shared_ptr<AssimpInstance>> instancestoDraw;
-            glm::vec4 aabbColor = glm::vec4(1.0f, 1.0f, 1.0f, 1.0f);
+  VkLineMesh mesh;
+  mesh.vertices.reserve(triangles.size() * 6);
+  const glm::vec3 red(1.0f, 0.0f, 0.0f);
+  for (const auto& triangle : triangles) {
+    // Like the level wireframe, lift the edges slightly above the surface.
+    const auto normal = glm::cross(triangle[1] - triangle[0], triangle[2] - triangle[0]);
+    const float normalLength = glm::length(normal);
+    const auto surfaceOffset = normalLength > 0.0f ? (normal / normalLength) * 0.01f : glm::vec3(0.0f);
+    for (std::size_t edge = 0; edge < triangle.size(); ++edge) {
+      mesh.vertices.emplace_back(triangle[edge] + surfaceOffset, red);
+      mesh.vertices.emplace_back(triangle[(edge + 1) % triangle.size()] + surfaceOffset, red);
+    }
+  }
+  const auto vertexCount = static_cast<uint32_t>(mesh.vertices.size());
+  if (!VertexBuffer::uploadData(mRenderData, mPhysXContactTriangleVertexBuffer, std::move(mesh))) return;
 
-            if (mRenderData.rdDrawCollisionAABBs == collisionDebugDraw::selected) {
-                instancestoDraw.push_back(mModelInstCamData.micAssimpInstances.at(mModelInstCamData.micSelectedInstance));
-                aabbColor = glm::vec4(1.0f, 1.0f, 0.0f, 1.0f);
-                drawAABBs(instancestoDraw, aabbColor);
-            }
+  const auto command = mRenderData.rdLineCommandBuffer;
+  vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, mRenderData.rdPhysXContactTrianglePipeline);
+  vkCmdSetLineWidth(command, 3.0f);
+  vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, mRenderData.rdLinePipelineLayout,
+      0, 1, &mRenderData.rdLineDescriptorSet, 0, nullptr);
+  const VkDeviceSize offset = 0;
+  vkCmdBindVertexBuffers(command, 0, 1, &mPhysXContactTriangleVertexBuffer.buffer, &offset);
+  vkCmdDraw(command, vertexCount, 1, 0, 0);
+#endif
+}
 
-            /* draw colliding instances in red */
-            if (mRenderData.rdDrawCollisionAABBs == collisionDebugDraw::colliding ||
-                mRenderData.rdDrawCollisionAABBs == collisionDebugDraw::all) {
-                for (const auto id : uniqueInstanceIds) {
-                    instancestoDraw.push_back(mModelInstCamData.micAssimpInstances.at(id));
-                }
-                /* draw red lines for collisions */
-                aabbColor = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
-                drawAABBs(instancestoDraw, aabbColor);
-            }
+void VkRenderer::drawPhysXColliderPreview() {
+  if (mRenderData.rdApplicationMode == appMode::play) {
+    return;
+  }
+#ifdef GAMEENGINE_PHYSX
+  const auto& preview = mRenderData.rdPhysXPreviewOptions;
+  const bool collisionOnly = preview.scope == PhysXPreviewScope::colliding;
+  mRenderData.rdPhysXPreviewOverlapPairs = 0;
+  if (!preview.any() && !collisionOnly) {
+    return;
+  }
 
-            /* draw yellow lines for non-colliiding instances */
-            /* we can just overdraw the lines, thanks to the z-buffer the red lines stay :) */
-            if (mRenderData.rdDrawCollisionAABBs == collisionDebugDraw::all) {
-                instancestoDraw = mModelInstCamData.micAssimpInstances;
-                aabbColor = glm::vec4(1.0f, 1.0f, 0.0f, 1.0f);
-                drawAABBs(instancestoDraw, aabbColor);
-            }
+  std::set<int> modelContacts;
+  for (const auto& [first, second] : mModelInstCamData.micInstanceCollisions) {
+    modelContacts.insert(first);
+    modelContacts.insert(second);
+  }
+
+  const auto& instances = mModelInstCamData.micAssimpInstances;
+  const auto overlaps = PhysXBoundaryModel::findPreviewOverlaps(instances, preview, collisionOnly);
+  mRenderData.rdPhysXPreviewOverlapPairs = overlaps.pairCount;
+
+  mPhysXBoundaryMesh.vertices.clear();
+  const auto appendInstance = [&](const std::shared_ptr<AssimpInstance>& instance) {
+    if (!instance || instance->getInstanceIndexPosition() <= 0) {
+      return;
+    }
+    const auto model = instance->getModel();
+    if (!model) {
+      return;
+    }
+    const auto id = instance->getInstanceIndexPosition();
+    const auto shapeHits = overlaps.shapesByInstance.find(id);
+    const auto& physics = model->getPhysXSettings();
+    const bool simulationContact = physics.hasSimulationShape() &&
+        (modelContacts.contains(id) || mPhysX.hasLevelContact(instance.get()));
+    const auto settings = instance->getInstanceSettings();
+    const auto rotation = physics.colliderRotation(settings.isWorldRotation);
+    const auto& modelSettings = model->getModelSettings();
+    const auto scale = PhysXBoundaryModel::getScale(settings.isScale);
+    const auto boundaries = PhysXBoundaryModel::getPreviewBoundaries(modelSettings, preview, collisionOnly);
+    for (std::size_t index = 0; index < boundaries.size(); ++index) {
+      auto [boundary, color, worldAligned] = boundaries[index];
+      const bool colliding = (shapeHits != overlaps.shapesByInstance.end() && shapeHits->second.contains(index)) ||
+          (!worldAligned && boundary.shape == physics.collider && simulationContact);
+      if (collisionOnly && !colliding) continue;
+
+      auto previewRotation = rotation;
+      if (worldAligned) {
+        boundary = PhysXBoundaryModel::makeWorldAlignedBox(boundary, rotation);
+        previewRotation = glm::vec3(0.0f);
+      }
+      const auto mesh = mPhysXBoundaryModel.createMesh(boundary, settings.isWorldPosition, previewRotation, scale,
+          colliding ? PhysXPreviewOptions::contactColor : color);
+      mPhysXBoundaryMesh.vertices.insert(mPhysXBoundaryMesh.vertices.end(), mesh.vertices.begin(), mesh.vertices.end());
+    }
+  };
+
+  switch (preview.scope) {
+    case PhysXPreviewScope::all:
+      for (const auto& instance : instances) {
+        appendInstance(instance);
+      }
+      break;
+    case PhysXPreviewScope::selected: {
+      // Hierarchy selection is independent of the editor's highlight setting.
+      const int selection = gameObjectHierarchy.selectedIndex;
+      if (selection >= 0 && static_cast<size_t>(selection) < gameObjectHierarchy.gameObjects.size()) {
+        const auto& instance = gameObjectHierarchy.gameObjects[selection].instance;
+        if (std::find(instances.begin(), instances.end(), instance) != instances.end()) {
+          appendInstance(instance);
         }
+      }
+      break;
     }
-}
-
-bool VkRenderer::createSelectedBoundingSpheres() {
-  if (mModelInstCamData.micSelectedInstance > 0 ) {
-    std::shared_ptr<AssimpInstance> instance = mModelInstCamData.micAssimpInstances.at(mModelInstCamData.micSelectedInstance);
-    std::shared_ptr<AssimpModel> model = instance->getModel();
-
-    if (!model->hasAnimations()) {
-      return false;
-    }
-
-    size_t numberOfBones = model->getBoneList().size();
-
-    size_t numberOfSpheres = numberOfBones;
-    size_t trsMatrixSize = numberOfBones * 3 * sizeof(glm::vec4);
-    size_t bufferMatrixSize = numberOfBones * sizeof(glm::mat4);
-
-    mSphereWorldPosMatrices.clear();
-    mSphereWorldPosMatrices.resize(1);
-
-    mSpherePerInstanceAnimData.clear();
-    mSpherePerInstanceAnimData.resize(1);
-
-    InstanceSettings instSettings = instance->getInstanceSettings();
-
-    PerInstanceAnimData animData{};
-    animData.firstAnimClipNum = instSettings.isFirstAnimClipNr;
-    animData.secondAnimClipNum = instSettings.isSecondAnimClipNr;
-    animData.firstClipReplayTimestamp = instSettings.isFirstClipAnimPlayTimePos;
-    animData.secondClipReplayTimestamp = instSettings.isSecondClipAnimPlayTimePos;
-    animData.blendFactor = instSettings.isAnimBlendFactor;
-
-    mSpherePerInstanceAnimData.at(0) = animData;
-
-    mSphereWorldPosMatrices.at(0) = instance->getWorldTransformMatrix();
-
-    /* resize SSBOs if needed */
-    bool bufferResized = false;
-    mUploadToUBOTimer.start();
-    bufferResized = ShaderStorageBuffer::uploadSsboData(mRenderData, mSpherePerInstanceAnimDataBuffer, mSpherePerInstanceAnimData);
-    bufferResized |= ShaderStorageBuffer::uploadSsboData(mRenderData, mSphereModelRootMatrixBuffer, mSphereWorldPosMatrices);
-    mRenderData.rdUploadToUBOTime += mUploadToUBOTimer.stop();
-
-    /* resize SSBO if needed */
-    bufferResized |= ShaderStorageBuffer::checkForResize(mRenderData, mSphereBoneMatrixBuffer, bufferMatrixSize);
-    bufferResized |= ShaderStorageBuffer::checkForResize(mRenderData, mSphereTRSMatrixBuffer, trsMatrixSize);
-    bufferResized |= ShaderStorageBuffer::checkForResize(mRenderData, mBoundingSphereBuffer, numberOfSpheres * sizeof(glm::vec4));
-
-    if (bufferResized) {
-//      updateDescriptorSets();
-      updateSphereComputeDescriptorSets();
-    }
-
-    /* in case data was changed */
-    model->updateBoundingSphereAdjustments(mRenderData);
-
-    /* record compute commands */
-    VkResult result = vkResetFences(mRenderData.rdVkbDevice.device, 1, &mRenderData.rdComputeFence);
-    if (result != VK_SUCCESS) {
-      Logger::log(1, "%s error: compute fence reset failed (error: %i)\n", __FUNCTION__, result);
-      return false;
-    }
-
-    if (!CommandBuffer::reset(mRenderData.rdComputeCommandBuffer, 0)) {
-      Logger::log(1, "%s error: failed to reset compute command buffer\n", __FUNCTION__);
-      return false;
-    }
-
-    if (!CommandBuffer::beginSingleShot(mRenderData.rdComputeCommandBuffer)) {
-      Logger::log(1, "%s error: failed to begin compute command buffer\n", __FUNCTION__);
-      return false;
-    }
-
-    runBoundingSphereComputeShaders(model, 1, 0);
-    mCollidingSphereCount = numberOfSpheres;
-
-    if (!CommandBuffer::end(mRenderData.rdComputeCommandBuffer)) {
-      Logger::log(1, "%s error: failed to end compute command buffer\n", __FUNCTION__);
-      return false;
-    }
-
-    /* submit compute commands */
-    VkSubmitInfo computeSubmitInfo{};
-    computeSubmitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    computeSubmitInfo.commandBufferCount = 1;
-    computeSubmitInfo.pCommandBuffers = &mRenderData.rdComputeCommandBuffer;
-
-    result = vkQueueSubmit(mRenderData.rdComputeQueue, 1, &computeSubmitInfo, mRenderData.rdComputeFence);
-    if (result != VK_SUCCESS) {
-      Logger::log(1, "%s error: failed to submit compute command buffer (%i)\n", __FUNCTION__, result);
-      return false;
-    };
-
-    /* we must wait for the compute shaders to finish before we can read the bone data */
-    result = vkWaitForFences(mRenderData.rdVkbDevice.device, 1, &mRenderData.rdComputeFence, VK_TRUE, UINT64_MAX);
-    if (result != VK_SUCCESS) {
-      Logger::log(1, "%s error: waiting for compute fence failed (error: %i)\n", __FUNCTION__, result);
-      return false;
-    }
+    case PhysXPreviewScope::colliding:
+      for (const auto& instance : instances) {
+        if (instance && (overlaps.shapesByInstance.contains(instance->getInstanceIndexPosition()) ||
+                         modelContacts.contains(instance->getInstanceIndexPosition()) || mPhysX.hasLevelContact(instance.get()))) {
+          appendInstance(instance);
+        }
+      }
+      break;
   }
 
-  if (mCollidingSphereCount > 0) {
-    mUploadToVBOTimer.start();
-    VertexBuffer::uploadData(mRenderData, mSphereVertexBuffer, mSphereMesh);
-    mRenderData.rdUploadToVBOTime += mUploadToVBOTimer.stop();
+  if (mPhysXBoundaryMesh.vertices.empty() ||
+      !VertexBuffer::uploadData(mRenderData, mPhysXBoundaryVertexBuffer, mPhysXBoundaryMesh)) {
+    return;
   }
 
-  return true;
-}
-
-void VkRenderer::createCapsule(const ModelSettings& modelSettings, const InstanceSettings& instanceSettings)
-{
-    const float scale = std::abs(instanceSettings.isScale);
-    const glm::vec3 center = instanceSettings.isWorldPosition + modelSettings.mCapsuleOffset * scale;
-    const glm::vec2 dimensions = modelSettings.mCapsuleDimensions * scale;
-    const glm::ivec2 segments = modelSettings.mCapsuleSegments * scale;
-
-    mCapsuleMesh = mCapsuleModel.createCapsuleLineMesh(center, dimensions, segments, glm::vec3(1.0f));
-
-    VertexBuffer::uploadData(mRenderData, mCapsuleVertexBuffer, mCapsuleMesh);
-}
-
-bool VkRenderer::createCollidingBoundingSpheres() {
-  /* split instances in models - use a std::set to get unique instance IDs */
-  std::map<std::string, std::set<int>> modelToInstanceMapping;
-
-  for (const auto& instancePairs : mModelInstCamData.micInstanceCollisions) {
-    modelToInstanceMapping[mModelInstCamData.micAssimpInstances.at(instancePairs.first)->getModel()->getModelFileName()].insert(instancePairs.first);
-    modelToInstanceMapping[mModelInstCamData.micAssimpInstances.at(instancePairs.second)->getModel()->getModelFileName()].insert(instancePairs.second);
-  }
-
-  int totalSpheres = 0;
-  for (const auto& collisionInstances : modelToInstanceMapping) {
-    std::shared_ptr<AssimpModel> model = getModel(collisionInstances.first);
-    if (!model->hasAnimations()) {
-      continue;
-    }
-
-    std::string modelName = model->getModelFileName();
-    std::vector<std::shared_ptr<AssimpInstance>> instances = mModelInstCamData.micAssimpInstancesPerModel[modelName];
-
-    size_t numberOfBones = model->getBoneList().size();
-    size_t numInstances = instances.size();
-
-    size_t numberOfSpheres = numInstances * numberOfBones;
-
-    totalSpheres += numberOfSpheres;
-  }
-
-  /* resize SSBO if needed */
-  bool bufferResized = false;
-  bufferResized = ShaderStorageBuffer::checkForResize(mRenderData, mBoundingSphereBuffer, totalSpheres * sizeof(glm::vec4));
-
-  if (bufferResized) {
-    updateSphereComputeDescriptorSets();
-  }
-
-  int sphereModelOffset = 0;
-  for (const auto& collisionInstances : modelToInstanceMapping) {
-    std::shared_ptr<AssimpModel> model = getModel(collisionInstances.first);
-    if (!model->hasAnimations()) {
-      continue;
-    }
-
-    size_t numInstances = collisionInstances.second.size();
-    std::vector<int> instanceIds = std::vector(collisionInstances.second.begin(), collisionInstances.second.end());
-
-    size_t numberOfBones = model->getBoneList().size();
-
-    size_t numberOfSpheres = numInstances * numberOfBones;
-    size_t trsMatrixSize = numInstances * numberOfBones * 3 * sizeof(glm::vec4);
-    size_t bufferMatrixSize = numInstances * numberOfBones * sizeof(glm::mat4);
-
-    mSphereWorldPosMatrices.clear();
-    mSphereWorldPosMatrices.resize(numInstances);
-
-    mSpherePerInstanceAnimData.clear();
-    mSpherePerInstanceAnimData.resize(numInstances);
-
-    for (size_t i = 0; i < instanceIds.size(); ++i) {
-      InstanceSettings instSettings = mModelInstCamData.micAssimpInstances.at(instanceIds.at(i))->getInstanceSettings();
-
-      PerInstanceAnimData animData{};
-      animData.firstAnimClipNum = instSettings.isFirstAnimClipNr;
-      animData.secondAnimClipNum = instSettings.isSecondAnimClipNr;
-      animData.firstClipReplayTimestamp = instSettings.isFirstClipAnimPlayTimePos;
-      animData.secondClipReplayTimestamp = instSettings.isSecondClipAnimPlayTimePos;
-      animData.blendFactor = instSettings.isAnimBlendFactor;
-
-      mSpherePerInstanceAnimData.at(i) = animData;
-
-      mSphereWorldPosMatrices.at(i) = mModelInstCamData.micAssimpInstances.at(instanceIds.at(i))->getWorldTransformMatrix();
-    }
-
-    /* we need to update descriptors after the upload if buffer size changed */
-    bool bufferResized = false;
-    mUploadToUBOTimer.start();
-    bufferResized = ShaderStorageBuffer::uploadSsboData(mRenderData, mSpherePerInstanceAnimDataBuffer, mSpherePerInstanceAnimData);
-    bufferResized |= ShaderStorageBuffer::uploadSsboData(mRenderData, mSphereModelRootMatrixBuffer, mSphereWorldPosMatrices);
-    mRenderData.rdUploadToUBOTime += mUploadToUBOTimer.stop();
-
-    /* resize SSBO if needed */
-    bufferResized |= ShaderStorageBuffer::checkForResize(mRenderData, mSphereBoneMatrixBuffer, bufferMatrixSize);
-    bufferResized |= ShaderStorageBuffer::checkForResize(mRenderData, mSphereTRSMatrixBuffer, trsMatrixSize);
-
-    if (bufferResized) {
-      updateDescriptorSets();
-      updateSphereComputeDescriptorSets();
-    }
-
-    /* in case data was changed */
-    model->updateBoundingSphereAdjustments(mRenderData);
-
-    /* record compute commands */
-    VkResult result = vkResetFences(mRenderData.rdVkbDevice.device, 1, &mRenderData.rdComputeFence);
-    if (result != VK_SUCCESS) {
-      Logger::log(1, "%s error: compute fence reset failed (error: %i)\n", __FUNCTION__, result);
-      return false;
-    }
-
-    if (!CommandBuffer::reset(mRenderData.rdComputeCommandBuffer, 0)) {
-      Logger::log(1, "%s error: failed to reset compute command buffer\n", __FUNCTION__);
-      return false;
-    }
-
-    if (!CommandBuffer::beginSingleShot(mRenderData.rdComputeCommandBuffer)) {
-      Logger::log(1, "%s error: failed to begin compute command buffer\n", __FUNCTION__);
-      return false;
-    }
-
-    runBoundingSphereComputeShaders(model, numInstances, sphereModelOffset);
-    sphereModelOffset += numberOfSpheres;
-    mCollidingSphereCount += numberOfSpheres;
-
-    if (!CommandBuffer::end(mRenderData.rdComputeCommandBuffer)) {
-      Logger::log(1, "%s error: failed to end compute command buffer\n", __FUNCTION__);
-      return false;
-    }
-
-    /* submit compute commands */
-    VkSubmitInfo computeSubmitInfo{};
-    computeSubmitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    computeSubmitInfo.commandBufferCount = 1;
-    computeSubmitInfo.pCommandBuffers = &mRenderData.rdComputeCommandBuffer;
-
-    result = vkQueueSubmit(mRenderData.rdComputeQueue, 1, &computeSubmitInfo, mRenderData.rdComputeFence);
-    if (result != VK_SUCCESS) {
-      Logger::log(1, "%s error: failed to submit compute command buffer (%i)\n", __FUNCTION__, result);
-      return false;
-    };
-
-    /* we must wait for the compute shaders to finish before we can read the bone data */
-    result = vkWaitForFences(mRenderData.rdVkbDevice.device, 1, &mRenderData.rdComputeFence, VK_TRUE, UINT64_MAX);
-    if (result != VK_SUCCESS) {
-      Logger::log(1, "%s error: waiting for compute fence failed (error: %i)\n", __FUNCTION__, result);
-      return false;
-    }
-  }
-
-  if (mCollidingSphereCount > 0) {
-    mUploadToVBOTimer.start();
-    VertexBuffer::uploadData(mRenderData, mSphereVertexBuffer, mCollidingSphereMesh);
-    mRenderData.rdUploadToVBOTime += mUploadToVBOTimer.stop();
-  }
-
-  return true;
-}
-
-bool VkRenderer::createAllBoundingSpheres() {
-  /* count total number of spheres to calculate */
-  int totalSpheres = 0;
-  for (const auto& model : mModelInstCamData.micModelList) {
-    if (!model->hasAnimations()) {
-      continue;
-    }
-    std::string modelName = model->getModelFileName();
-    std::vector<std::shared_ptr<AssimpInstance>> instances = mModelInstCamData.micAssimpInstancesPerModel[modelName];
-
-    size_t numberOfBones = model->getBoneList().size();
-    size_t numInstances = instances.size();
-
-    size_t numberOfSpheres = numInstances * numberOfBones;
-
-    totalSpheres += numberOfSpheres;
-  }
-
-  /* resize SSBO if needed */
-  bool bufferResized = false;
-  bufferResized = ShaderStorageBuffer::checkForResize(mRenderData, mBoundingSphereBuffer, totalSpheres * sizeof(glm::vec4));
-
-  if (bufferResized) {
-    updateSphereComputeDescriptorSets();
-  }
-
-  int sphereModelOffset = 0;
-  for (const auto& model : mModelInstCamData.micModelList) {
-    if (!model->hasAnimations()) {
-      continue;
-    }
-    std::string modelName = model->getModelFileName();
-    std::vector<std::shared_ptr<AssimpInstance>> instances = mModelInstCamData.micAssimpInstancesPerModel[modelName];
-
-    size_t numberOfBones = model->getBoneList().size();
-    size_t numInstances = instances.size();
-
-    size_t numberOfSpheres = numInstances * numberOfBones;
-    size_t trsMatrixSize = numInstances * numberOfBones * 3 * sizeof(glm::vec4);
-    size_t bufferMatrixSize = numInstances * numberOfBones * sizeof(glm::mat4);
-
-    mSphereWorldPosMatrices.clear();
-    mSphereWorldPosMatrices.resize(numInstances);
-
-    mSpherePerInstanceAnimData.clear();
-    mSpherePerInstanceAnimData.resize(numInstances);
-
-    for (size_t i = 0; i < numInstances; ++i) {
-      InstanceSettings instSettings = instances.at(i)->getInstanceSettings();
-
-      PerInstanceAnimData animData{};
-      animData.firstAnimClipNum = instSettings.isFirstAnimClipNr;
-      animData.secondAnimClipNum = instSettings.isSecondAnimClipNr;
-      animData.firstClipReplayTimestamp = instSettings.isFirstClipAnimPlayTimePos;
-      animData.secondClipReplayTimestamp = instSettings.isSecondClipAnimPlayTimePos;
-      animData.blendFactor = instSettings.isAnimBlendFactor;
-
-      mSpherePerInstanceAnimData.at(i) = animData;
-
-      mSphereWorldPosMatrices.at(i) = instances.at(i)->getWorldTransformMatrix();
-    }
-
-    /* we need to update descriptors after the upload if buffer size changed */
-    bool bufferResized = false;
-    mUploadToUBOTimer.start();
-    bufferResized = ShaderStorageBuffer::uploadSsboData(mRenderData, mSpherePerInstanceAnimDataBuffer, mSpherePerInstanceAnimData);
-    bufferResized |= ShaderStorageBuffer::uploadSsboData(mRenderData, mSphereModelRootMatrixBuffer, mSphereWorldPosMatrices);
-    mRenderData.rdUploadToUBOTime += mUploadToUBOTimer.stop();
-
-    /* resize SSBO if needed */
-    bufferResized |= ShaderStorageBuffer::checkForResize(mRenderData, mSphereBoneMatrixBuffer, bufferMatrixSize);
-    bufferResized |= ShaderStorageBuffer::checkForResize(mRenderData, mSphereTRSMatrixBuffer, trsMatrixSize);
-
-    if (bufferResized) {
-      updateDescriptorSets();
-      updateSphereComputeDescriptorSets();
-    }
-
-    /* in case data was changed */
-    model->updateBoundingSphereAdjustments(mRenderData);
-
-    /* record compute commands */
-    VkResult result = vkResetFences(mRenderData.rdVkbDevice.device, 1, &mRenderData.rdComputeFence);
-    if (result != VK_SUCCESS) {
-      Logger::log(1, "%s error: compute fence reset failed (error: %i)\n", __FUNCTION__, result);
-      return false;
-    }
-
-    if (!CommandBuffer::reset(mRenderData.rdComputeCommandBuffer, 0)) {
-      Logger::log(1, "%s error: failed to reset compute command buffer\n", __FUNCTION__);
-      return false;
-    }
-
-    if (!CommandBuffer::beginSingleShot(mRenderData.rdComputeCommandBuffer)) {
-      Logger::log(1, "%s error: failed to begin compute command buffer\n", __FUNCTION__);
-      return false;
-    }
-
-    runBoundingSphereComputeShaders(model, numInstances, sphereModelOffset);
-    sphereModelOffset += numberOfSpheres;
-    mCollidingSphereCount += numberOfSpheres;
-
-    if (!CommandBuffer::end(mRenderData.rdComputeCommandBuffer)) {
-      Logger::log(1, "%s error: failed to end compute command buffer\n", __FUNCTION__);
-      return false;
-    }
-
-    /* submit compute commands */
-    VkSubmitInfo computeSubmitInfo{};
-    computeSubmitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    computeSubmitInfo.commandBufferCount = 1;
-    computeSubmitInfo.pCommandBuffers = &mRenderData.rdComputeCommandBuffer;
-
-    result = vkQueueSubmit(mRenderData.rdComputeQueue, 1, &computeSubmitInfo, mRenderData.rdComputeFence);
-    if (result != VK_SUCCESS) {
-      Logger::log(1, "%s error: failed to submit compute command buffer (%i)\n", __FUNCTION__, result);
-      return false;
-    };
-
-    /* we must wait for the compute shaders to finish before we can read the bone data */
-    result = vkWaitForFences(mRenderData.rdVkbDevice.device, 1, &mRenderData.rdComputeFence, VK_TRUE, UINT64_MAX);
-    if (result != VK_SUCCESS) {
-      Logger::log(1, "%s error: waiting for compute fence failed (error: %i)\n", __FUNCTION__, result);
-      return false;
-    }
-  }
-
-  if (mCollidingSphereCount > 0) {
-    mUploadToVBOTimer.start();
-    VertexBuffer::uploadData(mRenderData, mSphereVertexBuffer, mSphereMesh);
-    mRenderData.rdUploadToVBOTime += mUploadToVBOTimer.stop();
-  }
-
-  return true;
+  const auto command = mRenderData.rdLineCommandBuffer;
+  // A collision wireframe can be inside the model mesh. Draw it without scene depth in this mode.
+  const VkPipeline pipeline = collisionOnly ? mRenderData.rdPhysXOverlayPipeline : mRenderData.rdLinePipeline;
+  vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+  vkCmdSetLineWidth(command, 3.0f);
+  vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, mRenderData.rdLinePipelineLayout,
+      0, 1, &mRenderData.rdLineDescriptorSet, 0, nullptr);
+  const VkDeviceSize offset = 0;
+  vkCmdBindVertexBuffers(command, 0, 1, &mPhysXBoundaryVertexBuffer.buffer, &offset);
+  vkCmdDraw(command, static_cast<uint32_t>(mPhysXBoundaryMesh.vertices.size()), 1, 0, 0);
+#endif
 }
 
 bool VkRenderer::draw(float deltaTime) {
@@ -6611,7 +5308,7 @@ bool VkRenderer::draw(float deltaTime) {
     return true;
   }
 
-  mUserInterface.thinkingWindowPos = ImVec2(mRenderData.rdVkbSwapchain.extent.width / 2 - 125, mRenderData.rdVkbSwapchain.extent.height / 2 - 50);
+  userInterface.thinkingWindowPos = ImVec2(mRenderData.rdVkbSwapchain.extent.width / 2 - 125, mRenderData.rdVkbSwapchain.extent.height / 2 - 50);
 
   if (mRenderData.rdEnableTimeOfDay) {
     mRenderData.rdTimeOfDay += deltaTime * mRenderData.rdTimeScaleFactor;
@@ -6631,8 +5328,9 @@ bool VkRenderer::draw(float deltaTime) {
   mRenderData.rdMatrixGenerateTime = 0.0f;
   mRenderData.rdUIGenerateTime = 0.0f;
   mRenderData.rdNumberOfCollisions = 0;
-  mRenderData.rdCollisionDebugDrawTime = 0.0f;
-  mRenderData.rdCollisionCheckTime = 0.0f;
+  mRenderData.rdNumberOfTriggerOverlaps = 0;
+  mRenderData.rdPhysXPreviewTime = 0.0f;
+  mRenderData.rdPhysXStepTime = 0.0f;
   mRenderData.rdBehaviorTime = 0.0f;
   mRenderData.rdInteractionTime = 0.0f;
   mRenderData.rdNumberOfInteractionCandidates = 0;
@@ -6640,7 +5338,6 @@ bool VkRenderer::draw(float deltaTime) {
   mRenderData.rdFaceAnimTime = 0.0f;
   mRenderData.rdNumberOfCollidingTriangles = 0;
   mRenderData.rdNumberOfCollidingGroundTriangles = 0;
-  mRenderData.rdLevelCollisionTime = 0.0f;
   mRenderData.rdIKTime = 0.0f;
   mRenderData.rdPathFindingTime = 0.0f;
   mRenderData.rdLevelGroundNeighborUpdateTime = 0.0f;
@@ -6712,7 +5409,23 @@ bool VkRenderer::draw(float deltaTime) {
   }
 
   std::shared_ptr<Camera> cam = mModelInstCamData.micCameras.at(mModelInstCamData.micSelectedCamera);
+  if (auto previousCamera = mRuntimeFollowCamera.lock(); previousCamera && previousCamera != cam) {
+    previousCamera->setRuntimeFollowTarget(nullptr);
+  }
+  const bool simulating = mRenderData.rdApplicationMode != appMode::edit;
+  const auto controlled = simulating ? resolveMovementInstance() : nullptr;
+  updateControlledInstance(controlled);
   CameraSettings camSettings = cam->getCameraSettings();
+  if (simulating && camSettings.csCamType == cameraType::thirdPerson_editMode) {
+    camSettings.csCamType = cameraType::thirdPerson;
+    cam->setCameraSettings(camSettings);
+  }
+  const auto type = camSettings.csCamType;
+  const bool following = type == cameraType::thirdPerson || type == cameraType::firstPerson ||
+      type == cameraType::stationaryFollowing;
+  cam->setRuntimeFollowTarget(following ? controlled : nullptr);
+  mRuntimeFollowCamera = cam;
+  const auto cameraTarget = cam->getActiveFollowTarget();
 
   int firstPersonCamWorldPos = -1;
   int firstPersonCamBoneMatrixPos = -1;
@@ -6728,6 +5441,23 @@ bool VkRenderer::draw(float deltaTime) {
   mInstancePathMesh->vertices.clear();
 
   mOctree->clear();
+
+  if (mRenderData.rdApplicationMode != appMode::edit) {
+    handleMovementKeys(deltaTime);
+    for (const auto& instance : mModelInstCamData.micAssimpInstances) {
+      if (!instance || instance->getInstanceIndexPosition() <= 0 || !instance->getModel()) continue;
+      const auto type = instance->getModel()->getPhysXSettings().simulationBodyType();
+      if (type == PhysicsBodyType::none || type == PhysicsBodyType::kinematicBody) {
+        instance->updateInstanceSpeed(deltaTime);
+        instance->updateInstancePosition(deltaTime);
+      }
+    }
+  }
+  mPhysXStepTimer.start();
+  mPhysX.update(mModelInstCamData.micAssimpInstances, deltaTime,
+                mRenderData.rdApplicationMode != appMode::edit, mRenderData.rdEnablePhysXGravity);
+  updatePhysXContacts();
+  mRenderData.rdPhysXStepTime += mPhysXStepTimer.stop();
 
   for (const auto& model : mModelInstCamData.micModelList) {
     size_t numberOfInstances = mModelInstCamData.micAssimpInstancesPerModel[model->getModelFileName()].size();
@@ -6785,24 +5515,16 @@ bool VkRenderer::draw(float deltaTime) {
             mSelectedInstance.at(instanceToStore + i).x = 1.0f;
           }
 
-          if (camSettings.csCamType == cameraType::firstPerson && cam->getInstanceToFollow() &&
-            instSettings.isInstanceIndexPosition == cam->getInstanceToFollow()->getInstanceIndexPosition()) {
+          if (camSettings.csCamType == cameraType::firstPerson && instances.at(i) == cameraTarget) {
             firstPersonCamWorldPos = instanceToStore + i;
             firstPersonCamBoneMatrixPos = animatedInstancesToStore + i * numberOfBones;
           }
 
           instances.at(i)->updateAnimation(deltaTime);
 
-          /* get AABB and calculate 3D boundaries */
-          AABB instanceAABB = model->getAABB(instSettings);
-
-          glm::vec3 position = instanceAABB.getMinPos();
-          glm::vec3 size = glm::vec3(std::fabs(instanceAABB.getMaxPos().x - instanceAABB.getMinPos().x),
-                                     std::fabs(instanceAABB.getMaxPos().y - instanceAABB.getMinPos().y),
-                                     std::fabs(instanceAABB.getMaxPos().z - instanceAABB.getMinPos().z));
-
-          BoundingBox3D box{position, size};
-          instances.at(i)->setBoundingBox(box);
+          /* Spatial index for interaction and the minimap, not for physics. */
+          const AABB bounds = model->getVisualBounds(instances.at(i)->getWorldTransformMatrix());
+          instances.at(i)->setBoundingBox(BoundingBox3D(bounds.getMinPos(), bounds.getMaxPos() - bounds.getMinPos()));
 
           /* add instance to octree */
           mOctree->add(instSettings.isInstanceIndexPosition);
@@ -6819,156 +5541,7 @@ bool VkRenderer::draw(float deltaTime) {
 
           mRenderData.rdFaceAnimTime += mFaceAnimTimer.stop();
 
-          /* gravity and ground collisions */
-          mLevelCollisionTimer.start();
-          
-          /* TEST */
-          /* extend the AABB a bit below the feet to allow a better ground collision handling */
-          /*
-          glm::vec3 instBoxPos = position - mRenderData.rdLevelCollisionAABBExtension;
-          glm::vec3 instBoxSize = size + mRenderData.rdLevelCollisionAABBExtension;
-          BoundingBox3D instanceBox{instBoxPos, instBoxSize};
-
-          std::vector<MeshTriangle> collidingTriangles = mTriangleOctree->query(instanceBox);
-          instances.at(i)->setCollidingTriangles(collidingTriangles);
-          //----------------------------------------------------------- */
-
-          auto instance = instances.at(i);
-
-          const int selectedIndex = mModelInstCamData.micSelectedInstance;
-          const auto& allInstances = mModelInstCamData.micAssimpInstances;
-
-          const bool selectedIndexValid =
-              selectedIndex > 0 &&
-              static_cast<std::size_t>(selectedIndex) < allInstances.size() &&
-              allInstances[selectedIndex] != nullptr;
-
-          const bool isSelectedInstance =
-              selectedIndexValid && instance == allInstances[selectedIndex];
-
-          std::vector<MeshTriangle> collidingTriangles;
-
-          if (isSelectedInstance) {
-              /* Für die ausgewählte Instanz: Capsule-Hülle abfragen. */
-              const float colliderScale = std::abs(instSettings.isScale);
-              const ModelSettings collisionModelSettings = model->getModelSettings();
-
-              const glm::vec2 radii =
-                  collisionModelSettings.mCapsuleDimensions * colliderScale;
-              const glm::vec3 offset =
-                  collisionModelSettings.mCapsuleOffset * colliderScale;
-              const glm::vec3 center = instSettings.isWorldPosition + offset;
-
-              const glm::vec3 queryMin =
-                  center - glm::vec3(radii.x, radii.y, radii.x) - mRenderData.rdLevelCollisionAABBExtension;
-              const glm::vec3 queryMax = center + glm::vec3(radii.x, radii.y, radii.x);
-
-              const BoundingBox3D queryBox{
-                  queryMin,
-                  queryMax - queryMin
-              };
-
-              collidingTriangles = mTriangleOctree->query(queryBox);
-          }
-          else {
-              /* Für alle anderen Instanzen: bisherige AABB-Suche. */
-              const glm::vec3 queryMin =
-                  position - mRenderData.rdLevelCollisionAABBExtension;
-              const glm::vec3 querySize =
-                  size + mRenderData.rdLevelCollisionAABBExtension;
-
-              const BoundingBox3D queryBox{ queryMin, querySize };
-              collidingTriangles = mTriangleOctree->query(queryBox);
-          }
-
-          instance->setCollidingTriangles(collidingTriangles);
-
-          /* set state to "instance on ground" if gravity is disabled */
-          bool instanceOnGround = true;
-          if (mRenderData.rdEnableSimpleGravity) {
-            glm::vec3 gravity = glm::vec3(0.0f, GRAVITY_CONSTANT * deltaTime, 0.0f);
-            glm::vec3 footPoint = instSettings.isWorldPosition;
-
-            instanceOnGround = false;
-            for (const auto& tri : collidingTriangles) {
-              /* check for slope */
-              bool isWalkable = false;
-              if (glm::dot(tri.normal, glm::vec3(0.0f, 1.0f, 0.0f)) >= std::cos(glm::radians(mRenderData.rdMaxLevelGroundSlopeAngle))) {
-                isWalkable = true;
-              }
-
-              if (isWalkable) {
-                std::optional<glm::vec3> result =
-                  Tools::rayTriangleIntersection(instSettings.isWorldPosition - gravity, glm::vec3(0.0f, 1.0f, 0.0f), tri);
-                if (result.has_value()) {
-                  footPoint = result.value();
-                  instances.at(i)->setWorldPosition(footPoint);
-                  instanceOnGround = true;
-                }
-              }
-            }
-          }
-          instances.at(i)->setInstanceOnGround(instanceOnGround);
-          instances.at(i)->applyGravity(deltaTime);
-          mRenderData.rdLevelCollisionTime += mLevelCollisionTimer.stop();
-        
-          /* TEST */
-          /* update instance speed and position */
-          //instances.at(i)->updateInstanceSpeed(deltaTime);
-          //instances.at(i)->updateInstancePosition(deltaTime);
-          
-          /* Geschwindigkeit aktualisieren, bevor die geplante Bewegung berechnet wird. */
-          instance->updateInstanceSpeed(deltaTime);
-
-          if (isSelectedInstance) {
-              /* Nach Bodenprüfung und Gravitation die aktuelle Position verwenden. */
-              const InstanceSettings currentSettings = instance->getInstanceSettings();
-              const ModelSettings collisionModelSettings = model->getModelSettings();
-
-              const float scale = std::abs(currentSettings.isScale);
-              const glm::vec2 dimensions = collisionModelSettings.mCapsuleDimensions * scale;
-              const glm::vec3 offset = collisionModelSettings.mCapsuleOffset * scale;
-
-              const glm::vec3 startCenter = currentSettings.isWorldPosition + offset;
-
-              const glm::vec3 requestedDelta = instance->getRequestedMovementDelta(deltaTime);
-
-              /* AABB-Hülle der Capsule über den gesamten Bewegungsweg. */
-              const glm::vec3 startMin = startCenter - glm::vec3(dimensions.x, dimensions.y, dimensions.x);
-              const glm::vec3 startMax = startCenter + glm::vec3(dimensions.x, dimensions.y, dimensions.x);
-              const glm::vec3 endMin = startMin + requestedDelta;
-              const glm::vec3 endMax = startMax + requestedDelta;
-              const glm::vec3 padding(0.01f);
-
-              const glm::vec3 sweptMin = glm::min(startMin, endMin) - padding;
-              const glm::vec3 sweptMax = glm::max(startMax, endMax) + padding;
-
-              const BoundingBox3D sweptBox{
-                  sweptMin,
-                  sweptMax - sweptMin
-              };
-
-              const std::vector<MeshTriangle> movementTriangles = mTriangleOctree->query(sweptBox);
-
-              /* Für Solver und Debug-Draw dieselben Dreieckskandidaten verwenden. */
-              instance->setCollidingTriangles(movementTriangles);
-
-              const glm::vec3 resolvedCenter = WallSlide::resolveCapsuleSlide(
-                      startCenter,
-                      requestedDelta,
-                      dimensions,
-                      movementTriangles);
-
-              const glm::vec3 correctedDelta = resolvedCenter - startCenter;
-
-              instance->applyInstanceMovementDelta(correctedDelta);
-          }
-          else {
-              instance->updateInstancePosition(deltaTime);
-          }
-          //---------------------------------------------------------
-          /* Weltmatrix für jede Instanz aktualisieren. */
-          mWorldPosMatrices.at(instanceToStore + i) = instance->getWorldTransformMatrix();
+          mWorldPosMatrices.at(instanceToStore + i) = instances.at(i)->getWorldTransformMatrix();
 
           /* path update */
           if (mRenderData.rdEnableNavigation && instSettings.isNavigationEnabled) {
@@ -7102,61 +5675,15 @@ bool VkRenderer::draw(float deltaTime) {
             mSelectedInstance.at(instanceToStore + i).x = 1.0f;
           }
 
-          /* get AABB and calculate 3D boundaries */
-          AABB instanceAABB = model->getAABB(instSettings);
-
-          glm::vec3 position = instanceAABB.getMinPos();
-          glm::vec3 size = glm::vec3(std::fabs(instanceAABB.getMaxPos().x - instanceAABB.getMinPos().x),
-                                     std::fabs(instanceAABB.getMaxPos().y - instanceAABB.getMinPos().y),
-                                     std::fabs(instanceAABB.getMaxPos().z - instanceAABB.getMinPos().z));
-
-          BoundingBox3D box{position, size};
-          instances.at(i)->setBoundingBox(box);
+          /* Spatial index for interaction and the minimap, not for physics. */
+          const AABB bounds = model->getVisualBounds(instances.at(i)->getWorldTransformMatrix());
+          instances.at(i)->setBoundingBox(BoundingBox3D(bounds.getMinPos(), bounds.getMaxPos() - bounds.getMinPos()));
 
           /* add instance to octree */
           mOctree->add(instSettings.isInstanceIndexPosition);
 
-          /* gravity and ground collisions */
-          mLevelCollisionTimer.start();
-
-          /* extend the AABB a bit below the feet to allow a better ground collision handling */
-          glm::vec3 instBoxPos = position - mRenderData.rdLevelCollisionAABBExtension;
-          glm::vec3 instBoxSize = size + mRenderData.rdLevelCollisionAABBExtension;
-          BoundingBox3D instanceBox{instBoxPos, instBoxSize};
-
-          std::vector<MeshTriangle> collidingTriangles = mTriangleOctree->query(instanceBox);
-          instances.at(i)->setCollidingTriangles(collidingTriangles);
-
-          /* set state to "instance on ground" if gravity is disabled */
-          bool instanceOnGround = true;
-          if (mRenderData.rdEnableSimpleGravity) {
-            glm::vec3 gravity = glm::vec3(0.0f, GRAVITY_CONSTANT * deltaTime, 0.0f);
-            glm::vec3 footPoint = instSettings.isWorldPosition;
-
-            instanceOnGround = false;
-            for (const auto& tri : collidingTriangles) {
-              /* check for slope */
-              bool isWalkable = false;
-              if (glm::dot(tri.normal, glm::vec3(0.0f, 1.0f, 0.0f)) >= std::cos(glm::radians(mRenderData.rdMaxLevelGroundSlopeAngle))) {
-                isWalkable = true;
-              }
-
-              if (isWalkable) {
-                std::optional<glm::vec3> result = Tools::rayTriangleIntersection(instSettings.isWorldPosition - gravity, glm::vec3(0.0f, 1.0f, 0.0f), tri);
-                if (result.has_value()) {
-                  footPoint = result.value();
-                  instances.at(i)->setWorldPosition(footPoint);
-                  instanceOnGround = true;
-                }
-              }
-            }
-          }
-          instances.at(i)->setInstanceOnGround(instanceOnGround);
-          instances.at(i)->applyGravity(deltaTime);
-          mRenderData.rdLevelCollisionTime += mLevelCollisionTimer.stop();
-
-          instances.at(i)->updateInstancePosition(deltaTime);
           mWorldPosMatrices.at(instanceToStore + i) = instances.at(i)->getWorldTransformMatrix();
+
         }
 
         mRenderData.rdMatrixGenerateTime += mMatrixGenerateTimer.stop();
@@ -7165,16 +5692,6 @@ bool VkRenderer::draw(float deltaTime) {
         instanceToStore += numberOfInstances;
       }
 
-      /* remove instances that fell out of the level boundaries */
-      for (size_t i = 0; i < numberOfInstances; ++i) {
-        InstanceSettings instSettings = instances.at(i)->getInstanceSettings();
-
-        if (instSettings.isWorldPosition.y < mRenderData.rdWorldStartPos.y - 50.0f) {
-          int instanceId = instSettings.isInstanceIndexPosition;
-          Logger::log(1, "%s warning: instance id %i fell out of level boundaries, deleting\n", __FUNCTION__, instanceId);
-          deleteInstance(getInstanceById(instanceId));
-        }
-      }
     }
   }
 
@@ -7282,25 +5799,21 @@ bool VkRenderer::draw(float deltaTime) {
     return false;
   }
 
-  /* first person follow cam node */
-  if (camSettings.csCamType == cameraType::firstPerson && cam->getInstanceToFollow()) {
-    std::shared_ptr<AssimpModel> model = cam->getInstanceToFollow()->getModel();
-    size_t numberOfBones = model->getBoneList().size();
-    if (numberOfBones > 0) {
-      int selectedBone = camSettings.csFirstPersonBoneToFollow;
-
-      glm::mat4 offsetMatrix = glm::translate(glm::mat4(1.0f), camSettings.csFirstPersonOffsets);
-
-      /* get the bone matrix of the selected bone from the SSBO */
+  /* First-person cameras can also be transferred to a model without bones. */
+  if (camSettings.csCamType == cameraType::firstPerson && cameraTarget) {
+    const auto model = cameraTarget->getModel();
+    const auto offsetMatrix = glm::translate(glm::mat4(1.0f), camSettings.csFirstPersonOffsets);
+    const auto numberOfBones = model->getBoneList().size();
+    if (firstPersonCamBoneMatrixPos >= 0 && firstPersonCamWorldPos >= 0 && numberOfBones > 0) {
+      const int selectedBone = std::clamp(camSettings.csFirstPersonBoneToFollow, 0, static_cast<int>(numberOfBones) - 1);
       mDownloadFromUBOTimer.start();
-      glm::mat4 boneMatrix = ShaderStorageBuffer::getSsboDataMat4(mRenderData, mShaderBoneMatrixBuffer,
-        firstPersonCamBoneMatrixPos + selectedBone);
+      const auto boneMatrix = ShaderStorageBuffer::getSsboDataMat4(mRenderData, mShaderBoneMatrixBuffer,
+          firstPersonCamBoneMatrixPos + selectedBone);
       mRenderData.rdDownloadFromUBOTime += mDownloadFromUBOTimer.stop();
-
       cam->setBoneMatrix(mWorldPosMatrices.at(firstPersonCamWorldPos) * boneMatrix * offsetMatrix *
-        model->getInverseBoneOffsetMatrix(selectedBone));
-
-      cam->setCameraSettings(camSettings);
+          model->getInverseBoneOffsetMatrix(selectedBone));
+    } else {
+      cam->setBoneMatrix(cameraTarget->getWorldTransformMatrix() * offsetMatrix);
     }
   }
 
@@ -7370,39 +5883,21 @@ bool VkRenderer::draw(float deltaTime) {
                 model->getInverseBoneOffsetMatrix(footNodeId));
               float footDistAboveGround = std::fabs(instSettings.isWorldPosition.y - footWorldPos.y);
 
-              AABB instanceAABB = model->getAABB(instSettings);
+              const AABB instanceAABB = model->getVisualBounds(instances.at(i)->getWorldTransformMatrix());
               float instanceHeight = instanceAABB.getMaxPos().y - instanceAABB.getMinPos().y;
               float instanceHalfHeight = instanceHeight / 2.0f;
 
               VkLineVertex vert;
               glm::vec3 hitPoint = footWorldPos;
-              for (const auto& tri : instSettings.isCollidingTriangles) {
-                std::optional<glm::vec3> result{};
-
-                /* raycast downwards from middle height to detect ground below foot */
-                result = Tools::rayTriangleIntersection(footWorldPos +
-                  glm::vec3(0.0f, instanceHalfHeight, 0.0f), glm::vec3(0.0f, -instanceHeight, 0.0f), tri);
-
-                glm::mat3 normalRotMatrix = glm::mat3_cast(glm::rotation(glm::vec3(0.0f, 1.0f, 0.0f), tri.normal));
-
-                if (result.has_value()) {
-                  hitPoint = result.value() + glm::vec3(0.0f, footDistAboveGround, 0.0f);
-
-                  /* draw a cross onto the surface to mark the hit point */
-                  if (mRenderData.rdDrawIKDebugLines) {
-                    vert.color = glm::vec3(1.0f);
-
-                    vert.position = result.value() -
-                    normalRotMatrix * glm::vec3(-0.5f, 0.0f, 0.0f) + glm::vec3(0.0f, 0.01f, 0.0f);
-                    mIKFootPointMesh->vertices.push_back(vert);
-                    vert.position = result.value() -
-                    normalRotMatrix * glm::vec3(0.5f, 0.0f, 0.0f) + glm::vec3(0.0f, 0.01f, 0.0f);
-                    mIKFootPointMesh->vertices.push_back(vert);
-                    vert.position = result.value() -
-                    normalRotMatrix * glm::vec3(0.0f, 0.0f, 0.5f) + glm::vec3(0.0f, 0.01f, 0.0f);
-                    mIKFootPointMesh->vertices.push_back(vert);
-                    vert.position = result.value() -
-                    normalRotMatrix * glm::vec3(0.0f, 0.0f, -0.5f) + glm::vec3(0.0f, 0.01f, 0.0f);
+              const auto ground = mPhysX.raycastLevel(footWorldPos + glm::vec3(0, instanceHalfHeight, 0), instanceHeight);
+              if (ground) {
+                hitPoint = ground->position + glm::vec3(0, footDistAboveGround, 0);
+                if (mRenderData.rdDrawIKDebugLines) {
+                  const auto surface = glm::rotation(glm::vec3(0, 1, 0), ground->normal);
+                  vert.color = glm::vec3(1.0f);
+                  for (const auto& offset : {glm::vec3(-0.5f, 0, 0), glm::vec3(0.5f, 0, 0),
+                                             glm::vec3(0, 0, -0.5f), glm::vec3(0, 0, 0.5f)}) {
+                    vert.position = ground->position + surface * offset + glm::vec3(0, 0.01f, 0);
                     mIKFootPointMesh->vertices.push_back(vert);
                   }
                 }
@@ -7512,13 +6007,9 @@ bool VkRenderer::draw(float deltaTime) {
   findInteractionInstances();
   mRenderData.rdInteractionTime += mInteractionTimer.stop();
 
-  /* do collision checks after instances were updated and before drawing */
-  mCollisionCheckTimer.start();
-  checkForInstanceCollisions();
-  checkForBorderCollisions();
-  mRenderData.rdCollisionCheckTime += mCollisionCheckTimer.stop();
-
-  handleMovementKeys(deltaTime);
+  if (mRenderData.rdApplicationMode == appMode::edit) {
+    handleMovementKeys(deltaTime);
+  }
 
   /* save mouse wheel (FOV/ortho scale) after 250ms of inactiviy */
   if (mMouseWheelScrolling) {
@@ -7539,7 +6030,7 @@ bool VkRenderer::draw(float deltaTime) {
   const ImVec2 scale = ImGui::GetIO().DisplayFramebufferScale;
 
   // Auf ganze Framebuffer-Pixel begrenzen.
-  // Voraussetzung: rdWidth/rdHeight enthalten die Framebuffer-Größe.
+  // Voraussetzung: rdWidth/rdHeight enthalten die Framebuffer-Grï¿½ï¿½e.
   const int framebufferWidth = static_cast<int>(mRenderData.rdWidth);
   const int framebufferHeight = static_cast<int>(mRenderData.rdHeight);
 
@@ -7757,7 +6248,7 @@ bool VkRenderer::draw(float deltaTime) {
     VkDeviceSize offset = 0;
     vkCmdBindVertexBuffers(mRenderData.rdCommandBuffer, 0, 1, &mSkyboxBuffer.buffer, &offset);
 
-    vkCmdDraw(mRenderData.rdCommandBuffer, static_cast<uint32_t>(mSphereModel.getVertexData().vertices.size()), 1, 0, 0);
+    vkCmdDraw(mRenderData.rdCommandBuffer, mSkyboxVertexCount, 1, 0, 0);
   }
 
   uint32_t levelPosOffset = 0;
@@ -7967,17 +6458,6 @@ bool VkRenderer::draw(float deltaTime) {
   drawInteractionDebug();
   mRenderData.rdInteractionTime += mInteractionTimer.stop();
 
-  /* level stuff */
-  if (mModelInstCamData.micLevels.size() > 1) {
-    mLevelCollisionTimer.start();
-    checkForLevelCollisions();
-    mRenderData.rdLevelCollisionTime += mLevelCollisionTimer.stop();
-  }
-
-  /* draw AABB lines and bounding sphere of selected instance */
-  mCollisionDebugDrawTimer.start();
-  drawCollisionDebug();
-
   if (!CommandBuffer::reset(mRenderData.rdLineCommandBuffer, 0)) {
     Logger::log(1, "%s error: failed to reset line drawing command buffer\n", __FUNCTION__);
     return false;
@@ -8012,109 +6492,7 @@ bool VkRenderer::draw(float deltaTime) {
     vkCmdDraw(mRenderData.rdLineCommandBuffer, static_cast<uint32_t>(mLineMesh->vertices.size()), 1, 0, 0);
   }
 
-  /* draw bounding spheres */
-  mCollidingSphereCount = 0;
-  uint32_t sphereVertexCount = 0;
-
-  switch (mRenderData.rdDrawBoundingSpheres) {
-    case collisionDebugDraw::none:
-      break;
-    case collisionDebugDraw::colliding:
-      if (!mModelInstCamData.micInstanceCollisions.empty()) {
-        createCollidingBoundingSpheres();
-        sphereVertexCount = mCollidingSphereMesh.vertices.size();
-      }
-      break;
-    case collisionDebugDraw::selected:
-      /* no bounding sphere collision will be done with this setting, so run the computer shaders just for the selected instance */
-      createSelectedBoundingSpheres();
-      sphereVertexCount = mSphereMesh.vertices.size();
-      break;
-    case collisionDebugDraw::editing:
-        createSelectedBoundingSpheres();
-        sphereVertexCount = static_cast<uint32_t>(mSphereMesh.vertices.size());
-        break;
-    case collisionDebugDraw::all:
-      createAllBoundingSpheres();
-      sphereVertexCount = mSphereMesh.vertices.size();
-      break;
-  }
-
-  if (mRenderData.rdDrawBoundingCapsules == collisionDebugDraw::capsule) {
-      const int index = mModelInstCamData.micSelectedInstance;
-      const auto& instances = mModelInstCamData.micAssimpInstances;
-
-      if (index > 0 && static_cast<std::size_t>(index) < instances.size() && instances[index]) {
-          const auto instanceSettings = instances[index]->getInstanceSettings();
-          const auto modelSettings = mModelInstCamData.micModelList.at(mModelInstCamData.micSelectedModel)->getModelSettings();
-
-          createCapsule(modelSettings, instanceSettings);
-      }
-
-      // Dieselbe Pipeline und Descriptor-Sets wie beim mLineMesh-Zeichnen binden.
-      vkCmdBindPipeline(mRenderData.rdLineCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, mRenderData.rdLinePipeline);
-      vkCmdSetLineWidth(mRenderData.rdLineCommandBuffer, 3.0f);
-      
-      vkCmdBindDescriptorSets(mRenderData.rdLineCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-          mRenderData.rdLinePipelineLayout, 0, 1, &mRenderData.rdLineDescriptorSet, 0, nullptr);
-
-      VkDeviceSize vertexOffset = 0;
-      vkCmdBindVertexBuffers(mRenderData.rdLineCommandBuffer, 0, 1, &mCapsuleVertexBuffer.buffer, &vertexOffset);
-      vkCmdDraw(mRenderData.rdLineCommandBuffer, static_cast<uint32_t>(mCapsuleMesh.vertices.size()), 1, 0, 0);
-  }
-
-  /* draw colliding spheres */
-  /* TEST */
-  if (mCollidingSphereCount > 0) {
-      vkCmdBindPipeline(mRenderData.rdLineCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, mRenderData.rdSpherePipeline);
-      vkCmdSetLineWidth(mRenderData.rdLineCommandBuffer, 3.0f);
-
-      vkCmdBindDescriptorSets(
-          mRenderData.rdLineCommandBuffer,
-          VK_PIPELINE_BIND_POINT_GRAPHICS,
-          mRenderData.rdSpherePipelineLayout,
-          0, 1, &mRenderData.rdSphereDescriptorSet,
-          0, nullptr);
-
-      VkDeviceSize offset = 0;
-
-      const uint32_t count = static_cast<uint32_t>(mCollidingSphereCount);
-      const uint32_t selectedIndex = mRenderData.rdEditedSphereIndex;
-
-      if (mRenderData.rdDrawBoundingSpheres == collisionDebugDraw::editing && selectedIndex < count) {
-
-          // Weiße Spheres vor der ausgewählten
-          if (selectedIndex > 0) {
-              vkCmdBindVertexBuffers(mRenderData.rdLineCommandBuffer, 0, 1, &mSphereVertexBuffer.buffer, &offset);
-
-              vkCmdDraw(mRenderData.rdLineCommandBuffer, sphereVertexCount, selectedIndex, 0, 0);
-          }
-
-          // Weiße Spheres nach der ausgewählten
-          const uint32_t afterSelected = count - selectedIndex - 1;
-          if (afterSelected > 0) {
-              vkCmdBindVertexBuffers(mRenderData.rdLineCommandBuffer, 0, 1, &mSphereVertexBuffer.buffer, &offset);
-
-              vkCmdDraw(mRenderData.rdLineCommandBuffer, sphereVertexCount, afterSelected, 0, selectedIndex + 1);
-          }
-
-          // Ausgewählte Sphere gelb
-          vkCmdBindVertexBuffers(mRenderData.rdLineCommandBuffer, 0, 1, &mSelectedSphereVertexBuffer.buffer, &offset);
-
-          vkCmdDraw(mRenderData.rdLineCommandBuffer, static_cast<uint32_t>(mSelectedSphereMesh.vertices.size()), 1, 0, selectedIndex);
-      }
-      else {
-          // Außerhalb des Editiermodus alle weiß zeichnen
-          vkCmdBindVertexBuffers(mRenderData.rdLineCommandBuffer, 0, 1, &mSphereVertexBuffer.buffer, &offset);
-
-          vkCmdDraw(mRenderData.rdLineCommandBuffer, sphereVertexCount, count, 0, 0);
-      }
-  }
-
-  //------------------------------------------------------------------
-  mRenderData.rdCollisionDebugDrawTime += mCollisionDebugDrawTimer.stop();
-
-  if (mRenderData.rdDrawLevelAABB || mRenderData.rdDrawLevelWireframe ||
+  if (mRenderData.rdDrawLevelWireframe ||
       mRenderData.rdDrawLevelOctree || mRenderData.rdDrawIKDebugLines ||
       mRenderData.rdDrawInstancePaths || mRenderData.rdDrawNeighborTriangles) {
     vkCmdBindPipeline(mRenderData.rdLineCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, mRenderData.rdLinePipeline);
@@ -8122,13 +6500,6 @@ bool VkRenderer::draw(float deltaTime) {
 
     vkCmdBindDescriptorSets(mRenderData.rdLineCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
       mRenderData.rdLinePipelineLayout, 0, 1, &mRenderData.rdLineDescriptorSet, 0, nullptr);
-  }
-
-  mLevelCollisionTimer.start();
-  if (mRenderData.rdDrawLevelAABB && !mLevelAABBMesh->vertices.empty()) {
-    VkDeviceSize offset = 0;
-    vkCmdBindVertexBuffers(mRenderData.rdLineCommandBuffer, 0, 1, &mLevelAABBVertexBuffer.buffer, &offset);
-    vkCmdDraw(mRenderData.rdLineCommandBuffer, static_cast<uint32_t>(mLevelAABBMesh->vertices.size()), 1, 0, 0);
   }
 
   if (mRenderData.rdDrawLevelWireframe && !mLevelWireframeMesh->vertices.empty()) {
@@ -8148,7 +6519,6 @@ bool VkRenderer::draw(float deltaTime) {
     vkCmdBindVertexBuffers(mRenderData.rdLineCommandBuffer, 0, 1, &mIKLinesVertexBuffer.buffer, &offset);
     vkCmdDraw(mRenderData.rdLineCommandBuffer, static_cast<uint32_t>(mIKFootPointMesh->vertices.size()), 1, 0, 0);
   }
-  mRenderData.rdLevelCollisionTime += mLevelCollisionTimer.stop();
 
   if (mRenderData.rdDrawInstancePaths && !mInstancePathMesh->vertices.empty()) {
     VkDeviceSize offset = 0;
@@ -8162,6 +6532,8 @@ bool VkRenderer::draw(float deltaTime) {
     vkCmdDraw(mRenderData.rdLineCommandBuffer, static_cast<uint32_t>(mLevelGroundNeighborsMesh->vertices.size()), 1, 0, 0);
   }
 
+  drawPhysXContactTriangles();
+
   mLevelGroundNeighborUpdateTimer.start();
   if (mRenderData.rdDrawGroundTriangles) {
     vkCmdBindPipeline(mRenderData.rdLineCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, mRenderData.rdGroundMeshPipeline);
@@ -8174,6 +6546,10 @@ bool VkRenderer::draw(float deltaTime) {
     vkCmdDraw(mRenderData.rdLineCommandBuffer, mGroundMeshVertexCount, 1, 0, 0);
   }
   mRenderData.rdLevelGroundNeighborUpdateTime += mLevelGroundNeighborUpdateTimer.stop();
+
+  mPhysXPreviewTimer.start();
+  drawPhysXColliderPreview();
+  mRenderData.rdPhysXPreviewTime = mPhysXPreviewTimer.stop();
 
   vkCmdEndRenderPass(mRenderData.rdLineCommandBuffer);
 
@@ -8190,15 +6566,15 @@ bool VkRenderer::draw(float deltaTime) {
 
   /* imGui overlay */
   mUIGenerateTimer.start();
-  mUserInterface.createFrame(mRenderData);
+  userInterface.createFrame();
 
-  if (mRenderData.rdApplicationMode == appMode::edit) {
-    mUserInterface.hideMouse(mMouseLock);
-    mUserInterface.createSettingsWindow(mRenderData, mModelInstCamData);
+  if (mRenderData.rdApplicationMode != appMode::play) {
+    userInterface.hideMouse(mMouseLock);
+    userInterface.createSettingsWindow();
   }
 
   /* always draw the status bar */
-  mUserInterface.createStatusBar(mRenderData, mModelInstCamData);
+  userInterface.createStatusBar();
   mRenderData.rdUIGenerateTime += mUIGenerateTimer.stop();
 
   /* only loaded data right now */
@@ -8230,7 +6606,7 @@ bool VkRenderer::draw(float deltaTime) {
   vkCmdSetScissor(mRenderData.rdImGuiCommandBuffer, 0, 1, &sceneScissor);
 
   mUIDrawTimer.start();
-  mUserInterface.render(mRenderData);
+  userInterface.render();
   mRenderData.rdUIDrawTime = mUIDrawTimer.stop();
 
   vkCmdEndRenderPass(mRenderData.rdImGuiCommandBuffer);
@@ -8280,17 +6656,18 @@ bool VkRenderer::draw(float deltaTime) {
       vkQueueWaitIdle(mRenderData.rdGraphicsQueue);
 
       float selectedInstanceId = SelectionFramebuffer::getPixelValueFromPos(mRenderData, mMouseXPos, mMouseYPos);
-      if (selectedInstanceId >= 0.0f) {
-          mModelInstCamData.micSelectedInstance = static_cast<int>(selectedInstanceId);
-          for (int i = 0; i < gameObjectHierarchy.gameObjects.size(); i++) {
-              if (mModelInstCamData.micAssimpInstances.at(mModelInstCamData.micSelectedInstance)->id == gameObjectHierarchy.gameObjects[i].id) {
-                  gameObjectHierarchy.selectedIndex = i;
-                  break;
-              }
-          }
-      }
-      else {
-          gameObjectHierarchy.selectedIndex = -1;
+      gameObjectHierarchy.selectedIndex = -1;
+      mModelInstCamData.micSelectedInstance = 0;
+      if (selectedInstanceId > 0.0f && selectedInstanceId < mModelInstCamData.micAssimpInstances.size()) {
+        mModelInstCamData.micSelectedInstance = static_cast<int>(selectedInstanceId);
+        const auto& instance = mModelInstCamData.micAssimpInstances[mModelInstCamData.micSelectedInstance];
+        const auto& objects = gameObjectHierarchy.gameObjects;
+        const auto selected = std::find_if(objects.begin(), objects.end(), [&](const GameObject& object) {
+          return object.instance == instance;
+        });
+        if (selected != objects.end()) {
+          gameObjectHierarchy.selectedIndex = static_cast<int>(selected - objects.begin());
+        }
       }
       mModelInstCamData.micSettingsContainer->applySelectInstance(mModelInstCamData.micSelectedInstance, mSavedSelectedInstanceId);
       mMousePick = false;
@@ -8322,6 +6699,7 @@ bool VkRenderer::draw(float deltaTime) {
 }
 
 void VkRenderer::cleanup() {
+  mPhysX.clear();
   VkResult result = vkDeviceWaitIdle(mRenderData.rdVkbDevice.device);
   if (result != VK_SUCCESS) {
     Logger::log(1, "%s fatal error: could not wait for device idle (error: %i)\n", __FUNCTION__, result);
@@ -8345,7 +6723,7 @@ void VkRenderer::cleanup() {
     level->cleanup(mRenderData);
   }
 
-  mUserInterface.cleanup(mRenderData);
+  userInterface.cleanup();
 
   SyncObjects::cleanup(mRenderData);
   CommandBuffer::cleanup(mRenderData, mRenderData.rdCommandPool, mRenderData.rdCommandBuffer);
@@ -8356,10 +6734,10 @@ void VkRenderer::cleanup() {
   CommandPool::cleanup(mRenderData, mRenderData.rdComputeCommandPool);
 
   VertexBuffer::cleanup(mRenderData, mLineVertexBuffer);
-  VertexBuffer::cleanup(mRenderData, mSphereVertexBuffer);
-  VertexBuffer::cleanup(mRenderData, mSelectedSphereVertexBuffer);
-  VertexBuffer::cleanup(mRenderData, mCapsuleVertexBuffer);
-  VertexBuffer::cleanup(mRenderData, mLevelAABBVertexBuffer);
+#ifdef GAMEENGINE_PHYSX
+  VertexBuffer::cleanup(mRenderData, mPhysXBoundaryVertexBuffer);
+  VertexBuffer::cleanup(mRenderData, mPhysXContactTriangleVertexBuffer);
+#endif
   VertexBuffer::cleanup(mRenderData, mLevelOctreeVertexBuffer);
   VertexBuffer::cleanup(mRenderData, mLevelWireframeVertexBuffer);
   VertexBuffer::cleanup(mRenderData, mIKLinesVertexBuffer);
@@ -8379,27 +6757,27 @@ void VkRenderer::cleanup() {
   SkinningPipeline::cleanup(mRenderData, mRenderData.rdAssimpSkinningMorphSelectionPipeline);
   SkinningPipeline::cleanup(mRenderData, mRenderData.rdAssimpLevelPipeline);
   LinePipeline::cleanup(mRenderData, mRenderData.rdLinePipeline);
-  LinePipeline::cleanup(mRenderData, mRenderData.rdSpherePipeline);
+#ifdef GAMEENGINE_PHYSX
+  LinePipeline::cleanup(mRenderData, mRenderData.rdPhysXOverlayPipeline);
+  LinePipeline::cleanup(mRenderData, mRenderData.rdPhysXContactTrianglePipeline);
+#endif
   GroundMeshPipeline::cleanup(mRenderData, mRenderData.rdGroundMeshPipeline);
   SkyboxPipeline::cleanup(mRenderData, mRenderData.rdSkyboxPipeline);
 
   ComputePipeline::cleanup(mRenderData, mRenderData.rdAssimpComputeTransformPipeline);
   ComputePipeline::cleanup(mRenderData, mRenderData.rdAssimpComputeHeadMoveTransformPipeline);
   ComputePipeline::cleanup(mRenderData, mRenderData.rdAssimpComputeMatrixMultPipeline);
-  ComputePipeline::cleanup(mRenderData, mRenderData.rdAssimpComputeBoundingSpheresPipeline);
 
   PipelineLayout::cleanup(mRenderData, mRenderData.rdAssimpPipelineLayout);
   PipelineLayout::cleanup(mRenderData, mRenderData.rdAssimpSkinningPipelineLayout);
   PipelineLayout::cleanup(mRenderData, mRenderData.rdAssimpComputeTransformaPipelineLayout);
   PipelineLayout::cleanup(mRenderData, mRenderData.rdAssimpComputeMatrixMultPipelineLayout);
-  PipelineLayout::cleanup(mRenderData, mRenderData.rdAssimpComputeBoundingSpheresPipelineLayout);
   PipelineLayout::cleanup(mRenderData, mRenderData.rdAssimpSelectionPipelineLayout);
   PipelineLayout::cleanup(mRenderData, mRenderData.rdAssimpSkinningSelectionPipelineLayout);
   PipelineLayout::cleanup(mRenderData, mRenderData.rdAssimpSkinningMorphPipelineLayout);
   PipelineLayout::cleanup(mRenderData, mRenderData.rdAssimpSkinningMorphSelectionPipelineLayout);
   PipelineLayout::cleanup(mRenderData, mRenderData.rdAssimpLevelPipelineLayout);
   PipelineLayout::cleanup(mRenderData, mRenderData.rdLinePipelineLayout);
-  PipelineLayout::cleanup(mRenderData, mRenderData.rdSpherePipelineLayout);
   PipelineLayout::cleanup(mRenderData, mRenderData.rdGroundMeshPipelineLayout);
   PipelineLayout::cleanup(mRenderData, mRenderData.rdSkyboxPipelineLayout);
 
@@ -8415,11 +6793,6 @@ void VkRenderer::cleanup() {
   ShaderStorageBuffer::cleanup(mRenderData, mShaderModelRootMatrixBuffer);
   ShaderStorageBuffer::cleanup(mRenderData, mShaderBoneMatrixBuffer);
   ShaderStorageBuffer::cleanup(mRenderData, mSelectedInstanceBuffer);
-  ShaderStorageBuffer::cleanup(mRenderData, mBoundingSphereBuffer);
-  ShaderStorageBuffer::cleanup(mRenderData, mSphereModelRootMatrixBuffer);
-  ShaderStorageBuffer::cleanup(mRenderData, mSpherePerInstanceAnimDataBuffer);
-  ShaderStorageBuffer::cleanup(mRenderData, mSphereTRSMatrixBuffer);
-  ShaderStorageBuffer::cleanup(mRenderData, mSphereBoneMatrixBuffer);
   ShaderStorageBuffer::cleanup(mRenderData, mFaceAnimPerInstanceDataBuffer);
   ShaderStorageBuffer::cleanup(mRenderData, mShaderLevelRootMatrixBuffer);
   ShaderStorageBuffer::cleanup(mRenderData, mIKBoneMatrixBuffer);
@@ -8448,19 +6821,11 @@ void VkRenderer::cleanup() {
   vkFreeDescriptorSets(mRenderData.rdVkbDevice.device, mRenderData.rdDescriptorPool, 1,
     &mRenderData.rdLineDescriptorSet);
   vkFreeDescriptorSets(mRenderData.rdVkbDevice.device, mRenderData.rdDescriptorPool, 1,
-    &mRenderData.rdSphereDescriptorSet);
-  vkFreeDescriptorSets(mRenderData.rdVkbDevice.device, mRenderData.rdDescriptorPool, 1,
     &mRenderData.rdGroundMeshDescriptorSet);
   vkFreeDescriptorSets(mRenderData.rdVkbDevice.device, mRenderData.rdDescriptorPool, 1,
     &mRenderData.rdSkyboxDescriptorSet);
   vkFreeDescriptorSets(mRenderData.rdVkbDevice.device, mRenderData.rdDescriptorPool, 1,
-    &mRenderData.rdAssimpComputeSphereTransformDescriptorSet);
-  vkFreeDescriptorSets(mRenderData.rdVkbDevice.device, mRenderData.rdDescriptorPool, 1,
-    &mRenderData.rdAssimpComputeSphereMatrixMultDescriptorSet);
-  vkFreeDescriptorSets(mRenderData.rdVkbDevice.device, mRenderData.rdDescriptorPool, 1,
     &mRenderData.rdAssimpComputeIKDescriptorSet);
-  vkFreeDescriptorSets(mRenderData.rdVkbDevice.device, mRenderData.rdDescriptorPool, 1,
-    &mRenderData.rdAssimpComputeBoundingSpheresDescriptorSet);
 
   vkDestroyDescriptorSetLayout(mRenderData.rdVkbDevice.device, mRenderData.rdAssimpDescriptorLayout, nullptr);
   vkDestroyDescriptorSetLayout(mRenderData.rdVkbDevice.device, mRenderData.rdAssimpSkinningDescriptorLayout, nullptr);
@@ -8469,8 +6834,6 @@ void VkRenderer::cleanup() {
   vkDestroyDescriptorSetLayout(mRenderData.rdVkbDevice.device, mRenderData.rdAssimpComputeTransformPerModelDescriptorLayout, nullptr);
   vkDestroyDescriptorSetLayout(mRenderData.rdVkbDevice.device, mRenderData.rdAssimpComputeMatrixMultDescriptorLayout, nullptr);
   vkDestroyDescriptorSetLayout(mRenderData.rdVkbDevice.device, mRenderData.rdAssimpComputeMatrixMultPerModelDescriptorLayout, nullptr);
-  vkDestroyDescriptorSetLayout(mRenderData.rdVkbDevice.device, mRenderData.rdAssimpComputeBoundingSpheresDescriptorLayout, nullptr);
-  vkDestroyDescriptorSetLayout(mRenderData.rdVkbDevice.device, mRenderData.rdAssimpComputeBoundingSpheresPerModelDescriptorLayout, nullptr);
   vkDestroyDescriptorSetLayout(mRenderData.rdVkbDevice.device, mRenderData.rdAssimpSelectionDescriptorLayout, nullptr);
   vkDestroyDescriptorSetLayout(mRenderData.rdVkbDevice.device, mRenderData.rdAssimpSkinningSelectionDescriptorLayout, nullptr);
   vkDestroyDescriptorSetLayout(mRenderData.rdVkbDevice.device, mRenderData.rdAssimpSkinningMorphDescriptorLayout, nullptr);
@@ -8478,7 +6841,6 @@ void VkRenderer::cleanup() {
   vkDestroyDescriptorSetLayout(mRenderData.rdVkbDevice.device, mRenderData.rdAssimpSkinningMorphPerModelDescriptorLayout, nullptr);
   vkDestroyDescriptorSetLayout(mRenderData.rdVkbDevice.device, mRenderData.rdAssimpLevelDescriptorLayout, nullptr);
   vkDestroyDescriptorSetLayout(mRenderData.rdVkbDevice.device, mRenderData.rdLineDescriptorLayout, nullptr);
-  vkDestroyDescriptorSetLayout(mRenderData.rdVkbDevice.device, mRenderData.rdSphereDescriptorLayout, nullptr);
   vkDestroyDescriptorSetLayout(mRenderData.rdVkbDevice.device, mRenderData.rdGroundMeshDescriptorLayout, nullptr);
   vkDestroyDescriptorSetLayout(mRenderData.rdVkbDevice.device, mRenderData.rdSkyboxDescriptorLayout, nullptr);
 

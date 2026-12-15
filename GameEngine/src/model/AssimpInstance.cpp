@@ -277,18 +277,6 @@ void AssimpInstance::updateInstancePosition(float deltaTime) {
     applyInstanceMovementDelta(getRequestedMovementDelta(deltaTime));
 }
 
-void AssimpInstance::applyGravity(float deltaTime) {
-  /* apply gravity */
-  glm::vec3 gravity = glm::vec3(0.0f, GRAVITY_CONSTANT * deltaTime, 0.0f);
-
-  /* we are off ground on hop and jump, do not apply gravity */
-  if (mInstanceSettings.isMoveState != moveState::hop && mInstanceSettings.isMoveState != moveState::jump) {
-    if (!mInstanceSettings.isInstanceOnGround) {
-      mInstanceSettings.isWorldPosition -= gravity;
-    }
-  }
-}
-
 void AssimpInstance::rotateInstance(float angle) {
   mInstanceSettings.isWorldRotation.y -= angle;
   if (mInstanceSettings.isWorldRotation.y < -180.0f) {
@@ -608,10 +596,6 @@ void AssimpInstance::setHeadAnim(glm::vec2 leftRightUpDownValues) {
 
 void AssimpInstance::setInstanceOnGround(bool value) {
   mInstanceSettings.isInstanceOnGround = value;
-}
-
-void AssimpInstance::setCollidingTriangles(const std::vector<MeshTriangle>& collidingTriangles) {
-  mInstanceSettings.isCollidingTriangles = collidingTriangles;
 }
 
 void AssimpInstance::setCurrentGroundTriangleIndex(int index) {

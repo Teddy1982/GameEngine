@@ -16,7 +16,6 @@ class Tools {
 
     static glm::mat4 convertAiToGLM(aiMatrix4x4 inMat);
 
-    static std::optional<glm::vec3> rayTriangleIntersection(glm::vec3 rayOrigin, glm::vec3 rayDirection, MeshTriangle triangle);
 
     static glm::vec4 extractGlobalPosition(glm::mat4 nodeMatrix);
     static glm::quat extractGlobalRotation(glm::mat4 nodeMatrix);

@@ -7,7 +7,8 @@
 #include "Shader.h"
 
 bool LinePipeline::init(VkRenderData& renderData, VkPipelineLayout& pipelineLayout, VkPipeline& pipeline,
-    VkRenderPass renderpass, std::string vertexShaderFilename, std::string fragmentShaderFilename) {
+    VkRenderPass renderpass, std::string vertexShaderFilename, std::string fragmentShaderFilename, bool depthTest,
+    bool surfaceOverlay) {
   /* shader */
   VkShaderModule vertexModule = Shader::loadShader(renderData.rdVkbDevice.device, vertexShaderFilename);
   VkShaderModule fragmentModule = Shader::loadShader(renderData.rdVkbDevice.device, fragmentShaderFilename);
@@ -112,10 +113,10 @@ bool LinePipeline::init(VkRenderData& renderData, VkPipelineLayout& pipelineLayo
   VkPipelineDepthStencilStateCreateInfo depthStencilInfo{};
   depthStencilInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
   
-  depthStencilInfo.depthTestEnable = VK_TRUE;
-  depthStencilInfo.depthWriteEnable = VK_TRUE;
+  depthStencilInfo.depthTestEnable = depthTest ? VK_TRUE : VK_FALSE;
+  depthStencilInfo.depthWriteEnable = depthTest && !surfaceOverlay ? VK_TRUE : VK_FALSE;
 
-  depthStencilInfo.depthCompareOp = VK_COMPARE_OP_LESS;
+  depthStencilInfo.depthCompareOp = surfaceOverlay ? VK_COMPARE_OP_LESS_OR_EQUAL : VK_COMPARE_OP_LESS;
   depthStencilInfo.depthBoundsTestEnable = VK_FALSE;
   depthStencilInfo.minDepthBounds = 0.0f;
   depthStencilInfo.maxDepthBounds = 1.0f;
@@ -150,7 +151,6 @@ bool LinePipeline::init(VkRenderData& renderData, VkPipelineLayout& pipelineLayo
     Logger::log(1, "%s error: could not create rendering pipeline (error: %i)\n", __FUNCTION__, result);
     Shader::cleanup(renderData.rdVkbDevice.device, vertexModule);
     Shader::cleanup(renderData.rdVkbDevice.device, fragmentModule);
-    vkDestroyPipelineLayout(renderData.rdVkbDevice.device, pipelineLayout, nullptr);
     return false;
   }
 

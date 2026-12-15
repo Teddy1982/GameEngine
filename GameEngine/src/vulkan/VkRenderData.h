@@ -8,6 +8,7 @@
 #include <unordered_map>
 #include <set>
 #include <map>
+#include <memory>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -23,6 +24,26 @@
 #include "Enums.h"
 #include "Callbacks.h"
 #include "../octree/BoundingBox3D.h"
+
+enum class PhysXPreviewScope { all, selected, colliding };
+
+struct PhysXPreviewOptions {
+  PhysXPreviewScope scope = PhysXPreviewScope::selected;
+  bool box = false;
+  bool boxCollider = false;
+  bool sphere = false;
+  bool capsule = false;
+  bool hitZones = false;
+
+  bool any() const { return box || boxCollider || sphere || capsule || hitZones; }
+
+  inline static const glm::vec3 boxColor{0.05f, 0.65f, 1.0f};
+  inline static const glm::vec3 boxColliderColor{0.1f, 0.95f, 0.85f};
+  inline static const glm::vec3 sphereColor{0.12f, 0.9f, 0.2f};
+  inline static const glm::vec3 capsuleColor{0.7f, 0.12f, 1.0f};
+  inline static const glm::vec3 hitZoneColor{1.0f, 0.45f, 0.05f};
+  inline static const glm::vec3 contactColor{1.0f, 0.0f, 0.0f};
+};
 
 /* morph animations only need those two */
 struct VkMorphVertex {
@@ -185,12 +206,11 @@ struct VkRenderData {
   float rdDownloadFromUBOTime = 0.0f;
   float rdUIGenerateTime = 0.0f;
   float rdUIDrawTime = 0.0f;
-  float rdCollisionDebugDrawTime = 0.0f;
-  float rdCollisionCheckTime = 0.0f;
+  float rdPhysXPreviewTime = 0.0f;
+  float rdPhysXStepTime = 0.0f;
   float rdBehaviorTime = 0.0f;
   float rdInteractionTime = 0.0f;
   float rdFaceAnimTime = 0.0f;
-  float rdLevelCollisionTime = 0.0f;
   float rdIKTime = 0.0f;
   float rdLevelGroundNeighborUpdateTime = 0.0f;
   float rdPathFindingTime = 0.0f;
@@ -219,14 +239,12 @@ struct VkRenderData {
   glm::vec3 rdWorldStartPos = rdDefaultWorldStartPos;
   glm::vec3 rdWorldSize = rdDefaultWorldSize;
 
-  collisionChecks rdCheckCollisions = collisionChecks::none;
   size_t rdNumberOfCollisions = 0;
+  size_t rdNumberOfTriggerOverlaps = 0;
+  size_t rdPhysXPreviewOverlapPairs = 0;
 
-  collisionDebugDraw rdDrawCollisionAABBs = collisionDebugDraw::none;
-  collisionDebugDraw rdDrawBoundingSpheres = collisionDebugDraw::none;
-  collisionDebugDraw rdDrawBoundingCapsules = collisionDebugDraw::none;
+  PhysXPreviewOptions rdPhysXPreviewOptions;
 
-  uint32_t rdEditedSphereIndex = 0;
 
   bool rdInteraction = false;
   float rdInteractionMaxRange = 10.0f;
@@ -246,22 +264,19 @@ struct VkRenderData {
   int rdLevelOctreeThreshold = 10;
   int rdLevelOctreeMaxDepth = 5;
 
-  bool rdDrawLevelAABB = false;
   bool rdDrawLevelWireframe = false;
   bool rdDrawLevelOctree = false;
-  bool rdDrawLevelCollisionTriangles = false;
 
   bool rdDrawLevelWireframeMiniMap = false;
   std::shared_ptr<VkLineMesh> rdLevelWireframeMiniMapMesh = nullptr;
 
   float rdMaxLevelGroundSlopeAngle = 0.0f;
   float rdMaxStairstepHeight = 1.0f;
-  glm::vec3 rdLevelCollisionAABBExtension = glm::vec3(0.0f, 1.0f, 0.0f);
 
   int rdNumberOfCollidingTriangles = 0;
   int rdNumberOfCollidingGroundTriangles = 0;
 
-  bool rdEnableSimpleGravity = false;
+  bool rdEnablePhysXGravity = false;
 
   bool rdEnableFeetIK = false;
   int rdNumberOfIkIteratons = 10;
@@ -271,6 +286,7 @@ struct VkRenderData {
 
   bool rdDrawNeighborTriangles = false;
   bool rdDrawGroundTriangles = false;
+  bool rdDrawPhysXContactTriangles = false;
   bool rdDrawInstancePaths = false;
 
   int rdMusicFadeOutSeconds = 0;
@@ -332,14 +348,12 @@ struct VkRenderData {
   VkPipelineLayout rdAssimpSkinningPipelineLayout = VK_NULL_HANDLE;
   VkPipelineLayout rdAssimpComputeTransformaPipelineLayout = VK_NULL_HANDLE;
   VkPipelineLayout rdAssimpComputeMatrixMultPipelineLayout = VK_NULL_HANDLE;
-  VkPipelineLayout rdAssimpComputeBoundingSpheresPipelineLayout = VK_NULL_HANDLE;
   VkPipelineLayout rdAssimpSelectionPipelineLayout = VK_NULL_HANDLE;
   VkPipelineLayout rdAssimpSkinningSelectionPipelineLayout = VK_NULL_HANDLE;
   VkPipelineLayout rdAssimpSkinningMorphPipelineLayout = VK_NULL_HANDLE;
   VkPipelineLayout rdAssimpSkinningMorphSelectionPipelineLayout = VK_NULL_HANDLE;
   VkPipelineLayout rdAssimpLevelPipelineLayout = VK_NULL_HANDLE;
   VkPipelineLayout rdLinePipelineLayout = VK_NULL_HANDLE;
-  VkPipelineLayout rdSpherePipelineLayout = VK_NULL_HANDLE;
   VkPipelineLayout rdGroundMeshPipelineLayout = VK_NULL_HANDLE;
   VkPipelineLayout rdSkyboxPipelineLayout = VK_NULL_HANDLE;
 
@@ -348,7 +362,6 @@ struct VkRenderData {
   VkPipeline rdAssimpComputeTransformPipeline = VK_NULL_HANDLE;
   VkPipeline rdAssimpComputeHeadMoveTransformPipeline = VK_NULL_HANDLE;
   VkPipeline rdAssimpComputeMatrixMultPipeline = VK_NULL_HANDLE;
-  VkPipeline rdAssimpComputeBoundingSpheresPipeline = VK_NULL_HANDLE;
   VkPipeline rdAssimpComputeIKMatrixMultPipeline = VK_NULL_HANDLE;
   VkPipeline rdAssimpSelectionPipeline = VK_NULL_HANDLE;
   VkPipeline rdAssimpSkinningSelectionPipeline = VK_NULL_HANDLE;
@@ -356,8 +369,9 @@ struct VkRenderData {
   VkPipeline rdAssimpSkinningMorphSelectionPipeline = VK_NULL_HANDLE;
   VkPipeline rdAssimpLevelPipeline = VK_NULL_HANDLE;
   VkPipeline rdLinePipeline = VK_NULL_HANDLE;
-  VkPipeline rdSpherePipeline = VK_NULL_HANDLE;
+  VkPipeline rdPhysXOverlayPipeline = VK_NULL_HANDLE;
   VkPipeline rdGroundMeshPipeline = VK_NULL_HANDLE;
+  VkPipeline rdPhysXContactTrianglePipeline = VK_NULL_HANDLE;
   VkPipeline rdSkyboxPipeline = VK_NULL_HANDLE;
 
   VkCommandPool rdCommandPool = VK_NULL_HANDLE;
@@ -371,10 +385,8 @@ struct VkRenderData {
   VkSemaphore rdRenderSemaphore = VK_NULL_HANDLE;
   VkSemaphore rdGraphicSemaphore = VK_NULL_HANDLE;
   VkSemaphore rdComputeSemaphore = VK_NULL_HANDLE;
-  VkSemaphore rdCollisionSemaphore = VK_NULL_HANDLE;
   VkFence rdRenderFence = VK_NULL_HANDLE;
   VkFence rdComputeFence = VK_NULL_HANDLE;
-  VkFence rdCollisionFence = VK_NULL_HANDLE;
 
   VkDescriptorSetLayout rdAssimpDescriptorLayout = VK_NULL_HANDLE;
   VkDescriptorSetLayout rdAssimpSkinningDescriptorLayout = VK_NULL_HANDLE;
@@ -383,8 +395,6 @@ struct VkRenderData {
   VkDescriptorSetLayout rdAssimpComputeTransformPerModelDescriptorLayout = VK_NULL_HANDLE;
   VkDescriptorSetLayout rdAssimpComputeMatrixMultDescriptorLayout = VK_NULL_HANDLE;
   VkDescriptorSetLayout rdAssimpComputeMatrixMultPerModelDescriptorLayout = VK_NULL_HANDLE;
-  VkDescriptorSetLayout rdAssimpComputeBoundingSpheresDescriptorLayout = VK_NULL_HANDLE;
-  VkDescriptorSetLayout rdAssimpComputeBoundingSpheresPerModelDescriptorLayout = VK_NULL_HANDLE;
   VkDescriptorSetLayout rdAssimpSelectionDescriptorLayout = VK_NULL_HANDLE;
   VkDescriptorSetLayout rdAssimpSkinningSelectionDescriptorLayout = VK_NULL_HANDLE;
   VkDescriptorSetLayout rdAssimpSkinningMorphDescriptorLayout = VK_NULL_HANDLE;
@@ -392,7 +402,6 @@ struct VkRenderData {
   VkDescriptorSetLayout rdAssimpSkinningMorphPerModelDescriptorLayout = VK_NULL_HANDLE;
   VkDescriptorSetLayout rdAssimpLevelDescriptorLayout = VK_NULL_HANDLE;
   VkDescriptorSetLayout rdLineDescriptorLayout = VK_NULL_HANDLE;
-  VkDescriptorSetLayout rdSphereDescriptorLayout = VK_NULL_HANDLE;
   VkDescriptorSetLayout rdGroundMeshDescriptorLayout = VK_NULL_HANDLE;
   VkDescriptorSetLayout rdSkyboxDescriptorLayout = VK_NULL_HANDLE;
 
@@ -404,13 +413,9 @@ struct VkRenderData {
   VkDescriptorSet rdAssimpSkinningSelectionDescriptorSet = VK_NULL_HANDLE;
   VkDescriptorSet rdAssimpSkinningMorphDescriptorSet = VK_NULL_HANDLE;
   VkDescriptorSet rdAssimpSkinningMorphSelectionDescriptorSet = VK_NULL_HANDLE;
-  VkDescriptorSet rdAssimpComputeSphereTransformDescriptorSet = VK_NULL_HANDLE;
-  VkDescriptorSet rdAssimpComputeSphereMatrixMultDescriptorSet = VK_NULL_HANDLE;
-  VkDescriptorSet rdAssimpComputeBoundingSpheresDescriptorSet = VK_NULL_HANDLE;
   VkDescriptorSet rdAssimpComputeIKDescriptorSet = VK_NULL_HANDLE;
   VkDescriptorSet rdAssimpLevelDescriptorSet = VK_NULL_HANDLE;
   VkDescriptorSet rdLineDescriptorSet = VK_NULL_HANDLE;
-  VkDescriptorSet rdSphereDescriptorSet = VK_NULL_HANDLE;
   VkDescriptorSet rdGroundMeshDescriptorSet = VK_NULL_HANDLE;
   VkDescriptorSet rdSkyboxDescriptorSet = VK_NULL_HANDLE;
 

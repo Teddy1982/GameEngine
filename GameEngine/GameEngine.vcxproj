@@ -46,6 +46,8 @@
     <ClInclude Include="src\model\AssimpAnimChannel.h" />
     <ClInclude Include="src\model\AssimpAnimClip.h" />
     <ClInclude Include="src\model\AssimpBone.h" />
+    <ClInclude Include="src\model\PhysXWorld.h" />
+    <ClInclude Include="src\model\PhysXSettings.h" />
     <ClInclude Include="src\model\AssimpInstance.h" />
     <ClInclude Include="src\model\AssimpLevel.h" />
     <ClInclude Include="src\model\AssimpMesh.h" />
@@ -56,6 +58,7 @@
     <ClInclude Include="src\model\BehaviorManager.h" />
     <ClInclude Include="src\model\CoordArrowsModel.h" />
     <ClInclude Include="src\model\CapsuleModel.h" />
+    <ClInclude Include="src\model\PhysXBoundaryModel.h" />
     <ClInclude Include="src\model\InstanceSettings.h" />
     <ClInclude Include="src\model\LevelSettings.h" />
     <ClInclude Include="src\model\ModelSettings.h" />
@@ -67,6 +70,7 @@
     <ClInclude Include="src\octree\BoundingBox3D.h" />
     <ClInclude Include="src\octree\Octree.h" />
     <ClInclude Include="src\octree\TriangleOctree.h" />
+    <ClInclude Include="src\physics\PhysicsEngine.h" />
     <ClInclude Include="src\tools\AABB.h" />
     <ClInclude Include="src\tools\AudioManager.h" />
     <ClInclude Include="src\tools\Camera.h" />
@@ -77,7 +81,6 @@
     <ClInclude Include="src\tools\PathFinder.h" />
     <ClInclude Include="src\tools\Timer.h" />
     <ClInclude Include="src\tools\Tools.h" />
-    <ClInclude Include="src\tools\WallSlideSolver.h" />
     <ClInclude Include="src\tools\YamlParser.h" />
     <ClInclude Include="src\tools\YamlParserTypes.h" />
     <ClInclude Include="src\vulkan\Callbacks.h" />
@@ -143,6 +146,7 @@
     <ClCompile Include="src\model\AssimpAnimChannel.cpp" />
     <ClCompile Include="src\model\AssimpAnimClip.cpp" />
     <ClCompile Include="src\model\AssimpBone.cpp" />
+    <ClCompile Include="src\model\PhysXWorld.cpp" />
     <ClCompile Include="src\model\AssimpInstance.cpp" />
     <ClCompile Include="src\model\AssimpLevel.cpp" />
     <ClCompile Include="src\model\AssimpMesh.cpp" />
@@ -152,6 +156,7 @@
     <ClCompile Include="src\model\BehaviorManager.cpp" />
     <ClCompile Include="src\model\CoordArrowsModel.cpp" />
     <ClCompile Include="src\model\CapsuleModel.cpp" />
+    <ClCompile Include="src\model\PhysXBoundaryModel.cpp" />
     <ClCompile Include="src\model\RotationArrowsModel.cpp" />
     <ClCompile Include="src\model\ScaleArrowsModel.cpp" />
     <ClCompile Include="src\model\SingleInstanceBehavior.cpp" />
@@ -160,6 +165,7 @@
     <ClCompile Include="src\octree\BoundingBox3D.cpp" />
     <ClCompile Include="src\octree\Octree.cpp" />
     <ClCompile Include="src\octree\TriangleOctree.cpp" />
+    <ClCompile Include="src\physics\PhysicsEngine.cpp" />
     <ClCompile Include="src\tools\AABB.cpp" />
     <ClCompile Include="src\tools\AudioManager.cpp" />
     <ClCompile Include="src\tools\Camera.cpp" />
@@ -200,8 +206,6 @@
     <None Include="shader\assimp.vert.spv" />
     <None Include="shader\assimp_groundmesh.frag.spv" />
     <None Include="shader\assimp_groundmesh.vert.spv" />
-    <None Include="shader\assimp_instance_bounding_spheres.comp" />
-    <None Include="shader\assimp_instance_bounding_spheres.comp.spv" />
     <None Include="shader\assimp_instance_headmove_transform.comp" />
     <None Include="shader\assimp_instance_headmove_transform.comp.spv" />
     <None Include="shader\assimp_instance_matrix_mult.comp.spv" />
@@ -228,10 +232,6 @@
     <None Include="shader\line.vert.spv" />
     <None Include="shader\skybox.frag.spv" />
     <None Include="shader\skybox.vert.spv" />
-    <None Include="shader\sphere_instance.frag" />
-    <None Include="shader\sphere_instance.frag.spv" />
-    <None Include="shader\sphere_instance.vert" />
-    <None Include="shader\sphere_instance.vert.spv" />
   </ItemGroup>
   <PropertyGroup Label="Globals">
     <VCProjectVersion>17.0</VCProjectVersion>
@@ -241,6 +241,10 @@
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup>
+    <VulkanSdkRoot Condition="'$(VULKAN_SDK)' != ''">$(VULKAN_SDK)</VulkanSdkRoot>
+    <VulkanSdkRoot Condition="'$(VulkanSdkRoot)' == ''">C:\VulkanSDK\1.4.309.0</VulkanSdkRoot>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
     <UseDebugLibraries>true</UseDebugLibraries>
@@ -286,20 +290,20 @@
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
-    <IncludePath>D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\glfw\include;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\yaml-cpp\include;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\assimp\include;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\SDL2\SDL2-2.0.9\include;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\SDL2\SDL2_mixer-2.0.4\include;C:\VulkanSDK\1.4.309.0\Include;$(IncludePath)</IncludePath>
-    <LibraryPath>D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\glfw\lib;C:\VulkanSDK\1.4.309.0\Lib;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\yaml-cpp\lib;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\assimp\lib;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\SDL2\SDL2-2.0.9\lib\x64;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\SDL2\SDL2_mixer-2.0.4\lib\x64;$(LibraryPath)</LibraryPath>
+    <IncludePath>$(ProjectDir)libs\glfw\include;$(ProjectDir)libs\yaml-cpp\include;$(ProjectDir)libs\assimp\include;$(ProjectDir)libs\SDL2\SDL2-2.0.9\include;$(ProjectDir)libs\SDL2\SDL2_mixer-2.0.4\include;$(VulkanSdkRoot)\Include;$(IncludePath)</IncludePath>
+    <LibraryPath>$(ProjectDir)libs\glfw\lib;$(VulkanSdkRoot)\Lib;$(ProjectDir)libs\yaml-cpp\lib;$(ProjectDir)libs\assimp\lib;$(ProjectDir)libs\SDL2\SDL2-2.0.9\lib\x64;$(ProjectDir)libs\SDL2\SDL2_mixer-2.0.4\lib\x64;$(LibraryPath)</LibraryPath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
-    <IncludePath>D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\glfw\include;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\yaml-cpp\include;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\assimp\include;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\SDL2\SDL2-2.0.9\include;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\SDL2\SDL2_mixer-2.0.4\include;C:\VulkanSDK\1.4.309.0\Include;$(IncludePath)</IncludePath>
-    <LibraryPath>D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\glfw\lib;C:\VulkanSDK\1.4.309.0\Lib;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\yaml-cpp\lib;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\assimp\lib;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\SDL2\SDL2-2.0.9\lib\x64;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\SDL2\SDL2_mixer-2.0.4\lib\x64;$(LibraryPath)</LibraryPath>
+    <IncludePath>$(ProjectDir)libs\glfw\include;$(ProjectDir)libs\yaml-cpp\include;$(ProjectDir)libs\assimp\include;$(ProjectDir)libs\SDL2\SDL2-2.0.9\include;$(ProjectDir)libs\SDL2\SDL2_mixer-2.0.4\include;$(VulkanSdkRoot)\Include;$(IncludePath)</IncludePath>
+    <LibraryPath>$(ProjectDir)libs\glfw\lib;$(VulkanSdkRoot)\Lib;$(ProjectDir)libs\yaml-cpp\lib;$(ProjectDir)libs\assimp\lib;$(ProjectDir)libs\SDL2\SDL2-2.0.9\lib\x64;$(ProjectDir)SDL2\SDL2_mixer-2.0.4\lib\x64;$(LibraryPath)</LibraryPath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
-    <IncludePath>D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\glfw\include;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\yaml-cpp\include;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\assimp\include;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\SDL2\SDL2-2.0.9\include;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\SDL2\SDL2_mixer-2.0.4\include;C:\VulkanSDK\1.4.309.0\Include;$(IncludePath)</IncludePath>
-    <LibraryPath>D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\glfw\lib;C:\VulkanSDK\1.4.309.0\Lib;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\yaml-cpp\lib;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\assimp\lib;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\SDL2\SDL2-2.0.9\lib\x64;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\SDL2\SDL2_mixer-2.0.4\lib\x64;$(LibraryPath)</LibraryPath>
+    <IncludePath>$(ProjectDir)libs\glfw\include;$(ProjectDir)libs\yaml-cpp\include;$(ProjectDir)libs\assimp\include;$(ProjectDir)libs\SDL2\SDL2-2.0.9\include;$(ProjectDir)libs\SDL2\SDL2_mixer-2.0.4\include;$(VulkanSdkRoot)\Include;$(IncludePath)</IncludePath>
+    <LibraryPath>$(ProjectDir)libs\glfw\lib;$(VulkanSdkRoot)\Lib;$(ProjectDir)libs\yaml-cpp\lib;$(ProjectDir)libs\assimp\lib;$(ProjectDir)libs\SDL2\SDL2-2.0.9\lib\x64;$(ProjectDir)libs\SDL2\SDL2_mixer-2.0.4\lib\x64;$(LibraryPath)</LibraryPath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
-    <IncludePath>D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\glfw\include;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\yaml-cpp\include;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\assimp\include;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\SDL2\SDL2-2.0.9\include;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\SDL2\SDL2_mixer-2.0.4\include;C:\VulkanSDK\1.4.309.0\Include;$(IncludePath)</IncludePath>
-    <LibraryPath>D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\glfw\lib;C:\VulkanSDK\1.4.309.0\Lib;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\yaml-cpp\lib;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\assimp\lib;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\SDL2\SDL2-2.0.9\lib\x64;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\SDL2\SDL2_mixer-2.0.4\lib\x64;$(LibraryPath)</LibraryPath>
+    <IncludePath>$(ProjectDir)libs\glfw\include;$(ProjectDir)libs\yaml-cpp\include;$(ProjectDir)libs\assimp\include;$(ProjectDir)libs\SDL2\SDL2-2.0.9\include;$(ProjectDir)libs\SDL2\SDL2_mixer-2.0.4\include;$(VulkanSdkRoot)\Include;$(IncludePath)</IncludePath>
+    <LibraryPath>$(ProjectDir)libs\glfw\lib;$(VulkanSdkRoot)\Lib;$(ProjectDir)libs\yaml-cpp\lib;$(ProjectDir)libs\assimp\lib;$(ProjectDir)libs\SDL2\SDL2-2.0.9\lib\x64;$(ProjectDir)SDL2\SDL2_mixer-2.0.4\lib\x64;$(LibraryPath)</LibraryPath>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <ClCompile>
@@ -308,7 +312,7 @@
       <PreprocessorDefinitions>GLM_ENABLE_EXPERIMENTAL;YAML_CPP_STATIC_DEFINE;IMGUI_DEFINE_MATH_OPERATORS;_CRT_SECURE_NO_WARNINGS</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
-      <AdditionalIncludeDirectories>D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\imgui;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\include;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\vkb;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\vma;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\imgui\backends;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)imgui;$(ProjectDir)include;$(ProjectDir)vkb;$(ProjectDir)vma;$(ProjectDir)imgui\backends;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
@@ -325,7 +329,7 @@
       <PreprocessorDefinitions>GLM_ENABLE_EXPERIMENTAL;YAML_CPP_STATIC_DEFINE;IMGUI_DEFINE_MATH_OPERATORS;_CRT_SECURE_NO_WARNINGS</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
-      <AdditionalIncludeDirectories>D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\vkb;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\vma;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\imgui;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)vkb;$(ProjectDir)vma;$(ProjectDir)imgui;$(ProjectDir)include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
@@ -340,7 +344,7 @@
       <PreprocessorDefinitions>GLM_ENABLE_EXPERIMENTAL;YAML_CPP_STATIC_DEFINE;IMGUI_DEFINE_MATH_OPERATORS;_CRT_SECURE_NO_WARNINGS</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
-      <AdditionalIncludeDirectories>D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\imgui;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\include;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\vkb;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\vma;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\imgui\backends;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)imgui;$(ProjectDir)include;$(ProjectDir)vkb;$(ProjectDir)vma;$(ProjectDir)imgui\backends;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
@@ -357,7 +361,7 @@
       <PreprocessorDefinitions>GLM_ENABLE_EXPERIMENTAL;YAML_CPP_STATIC_DEFINE;IMGUI_DEFINE_MATH_OPERATORS;_CRT_SECURE_NO_WARNINGS</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
-      <AdditionalIncludeDirectories>D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\vkb;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\vma;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\imgui;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)vkb;$(ProjectDir)vma;$(ProjectDir)imgui;$(ProjectDir)include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
@@ -365,6 +369,27 @@
       <AdditionalDependencies>assimp-vc143-mtd.lib;glfw3.lib;kernel32.lib;user32.lib;gdi32.lib;winspool.lib;shell32.lib;ole32.lib;oleaut32.lib;uuid.lib;comdlg32.lib;advapi32.lib;opengl32.lib;vulkan-1.lib;yaml-cppd.lib;SDL2.lib;SDL2main.lib;SDL2_mixer.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
+  <PropertyGroup Condition="'$(Platform)' == 'x64'">
+    <PhysXSdkDir Condition="'$(PhysXSdkDir)' == ''">$(ProjectDir)libs\physx</PhysXSdkDir>
+    <PhysXConfigDir Condition="'$(Configuration)' == 'Debug'">$(PhysXSdkDir)\debug</PhysXConfigDir>
+    <PhysXConfigDir Condition="'$(Configuration)' == 'Release'">$(PhysXSdkDir)\release</PhysXConfigDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Platform)' == 'x64'">
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(PhysXSdkDir)\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>GAMEENGINE_PHYSX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <Link>
+      <AdditionalLibraryDirectories>$(PhysXConfigDir)\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>PhysX_64.lib;PhysXCommon_64.lib;PhysXFoundation_64.lib;PhysXExtensions_static_64.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <Target Name="CopyPhysXRuntime" AfterTargets="Link" Condition="'$(Platform)' == 'x64'">
+    <ItemGroup>
+      <PhysXRuntime Include="$(PhysXConfigDir)\bin\PhysX_64.dll;$(PhysXConfigDir)\bin\PhysXCommon_64.dll;$(PhysXConfigDir)\bin\PhysXFoundation_64.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(PhysXRuntime)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>

@@ -122,6 +122,18 @@ bool AssimpModel::loadModel(VkRenderData &renderData, std::string modelFilename,
   }
   Logger::log(1, "%s: -- bone parents --\n", __FUNCTION__);
 
+  // Cache local mesh bounds, independent of the PhysX collider and animations.
+  AABB visualBounds;
+  for (const auto& mesh : mModelMeshes) {
+    for (const auto& vertex : mesh.vertices) {
+      visualBounds.addPoint(glm::vec3(vertex.position));
+    }
+  }
+  if (mVertexCount > 0) {
+    mVisualBoundsMin = visualBounds.getMinPos();
+    mVisualBoundsMax = visualBounds.getMaxPos();
+  }
+
   /* create vertex buffers for the meshes */
   for (const auto& mesh : mModelMeshes) {
     VkVertexBufferData vertexBuffer;
@@ -140,9 +152,7 @@ bool AssimpModel::loadModel(VkRenderData &renderData, std::string modelFilename,
   ShaderStorageBuffer::init(renderData, mAnimLookupBuffer);
   ShaderStorageBuffer::init(renderData, mShaderBoneMatrixOffsetBuffer);
   ShaderStorageBuffer::init(renderData, mInverseBoneMatrixOffsetBuffer);
-  ShaderStorageBuffer::init(renderData, mEmptyBoneOffsetBuffer);
   ShaderStorageBuffer::init(renderData, mShaderBoneParentBuffer);
-  ShaderStorageBuffer::init(renderData, mBoundingSphereAdjustmentBuffer);
 
   /* create a SSBOs containing all vertices for all morph animation of this mesh */
   for (const auto& mesh : mModelMeshes) {
@@ -266,10 +276,6 @@ bool AssimpModel::loadModel(VkRenderData &renderData, std::string modelFilename,
   ShaderStorageBuffer::uploadSsboData(renderData, mInverseBoneMatrixOffsetBuffer, mInverseBoneOffsetMatricesList);
   ShaderStorageBuffer::uploadSsboData(renderData, mShaderBoneParentBuffer, mBoneParentIndexList);
 
-  /* we MUST set bone offsets to identity matrices to get the skeleton data for the AABBs */
-  std::vector<glm::mat4> emptyBoneOffsets(mBoneList.size(), glm::mat4(1.0f));
-  ShaderStorageBuffer::uploadSsboData(renderData, mEmptyBoneOffsetBuffer, emptyBoneOffsets);
-
   mModelSettings.msModelFilenamePath = modelFilename;
   mModelSettings.msModelFilename = std::filesystem::path(modelFilename).filename().generic_string();
 
@@ -280,10 +286,8 @@ bool AssimpModel::loadModel(VkRenderData &renderData, std::string modelFilename,
     for (const auto& bone: mBoneList) {
       mBoneNameList.emplace_back(bone->getBoneName());
     }
-    mModelSettings.msBoundingSphereAdjustments = std::vector(mBoneList.size(), glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
   }
 
-  ShaderStorageBuffer::uploadSsboData(renderData, mBoundingSphereAdjustmentBuffer, mModelSettings.msBoundingSphereAdjustments);
 
   /* create descriptor set for per-model data */
   createDescriptorSet(renderData);
@@ -394,54 +398,6 @@ bool AssimpModel::createDescriptorSet(VkRenderData& renderData) {
   }
 
   {
-    /* matrix multiplication, per-model data but with identity matrix as bone matrix offsets */
-    VkDescriptorSetAllocateInfo computeMatrixMultPerModelDescriptorAllocateInfo{};
-    computeMatrixMultPerModelDescriptorAllocateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    computeMatrixMultPerModelDescriptorAllocateInfo.descriptorPool = renderData.rdDescriptorPool;
-    computeMatrixMultPerModelDescriptorAllocateInfo.descriptorSetCount = 1;
-    computeMatrixMultPerModelDescriptorAllocateInfo.pSetLayouts = &renderData.rdAssimpComputeMatrixMultPerModelDescriptorLayout;
-
-    VkResult result = vkAllocateDescriptorSets(renderData.rdVkbDevice.device, &computeMatrixMultPerModelDescriptorAllocateInfo,
-      &mMatrixMultPerModelEmptyOffsetDescriptorSet);
-    if (result != VK_SUCCESS) {
-      Logger::log(1, "%s error: could not allocate Assimp Emtpy Bone Offset Matrix Mult Compute per-model descriptor set (error: %i)\n", __FUNCTION__, result);
-      return false;
-    }
-
-    VkDescriptorBufferInfo parentNodeInfo{};
-    parentNodeInfo.buffer = mShaderBoneParentBuffer.buffer;
-    parentNodeInfo.offset = 0;
-    parentNodeInfo.range = VK_WHOLE_SIZE;
-
-    VkDescriptorBufferInfo boneOffsetInfo{};
-    boneOffsetInfo.buffer = mEmptyBoneOffsetBuffer.buffer;
-    boneOffsetInfo.offset = 0;
-    boneOffsetInfo.range = VK_WHOLE_SIZE;
-
-    VkWriteDescriptorSet parentNodeWriteDescriptorSet{};
-    parentNodeWriteDescriptorSet.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    parentNodeWriteDescriptorSet.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    parentNodeWriteDescriptorSet.dstSet = mMatrixMultPerModelEmptyOffsetDescriptorSet;
-    parentNodeWriteDescriptorSet.dstBinding = 0;
-    parentNodeWriteDescriptorSet.descriptorCount = 1;
-    parentNodeWriteDescriptorSet.pBufferInfo = &parentNodeInfo;
-
-    VkWriteDescriptorSet boneOffsetWriteDescriptorSet{};
-    boneOffsetWriteDescriptorSet.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    boneOffsetWriteDescriptorSet.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    boneOffsetWriteDescriptorSet.dstSet = mMatrixMultPerModelEmptyOffsetDescriptorSet;
-    boneOffsetWriteDescriptorSet.dstBinding = 1;
-    boneOffsetWriteDescriptorSet.descriptorCount = 1;
-    boneOffsetWriteDescriptorSet.pBufferInfo = &boneOffsetInfo;
-
-    std::vector<VkWriteDescriptorSet> matrixMultWriteDescriptorSets =
-      { parentNodeWriteDescriptorSet, boneOffsetWriteDescriptorSet };
-
-    vkUpdateDescriptorSets(renderData.rdVkbDevice.device, static_cast<uint32_t>(matrixMultWriteDescriptorSets.size()),
-       matrixMultWriteDescriptorSets.data(), 0, nullptr);
-  }
-
-  {
     /* transform, per-model */
     VkDescriptorSetAllocateInfo computeTransformPerModelDescriptorAllocateInfo{};
     computeTransformPerModelDescriptorAllocateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
@@ -470,24 +426,6 @@ bool AssimpModel::createDescriptorSet(VkRenderData& renderData) {
     animLookupWriteDescriptorSet.pBufferInfo = &animLookupInfo;
 
     vkUpdateDescriptorSets(renderData.rdVkbDevice.device, 1, &animLookupWriteDescriptorSet, 0, nullptr);
-  }
-
-  {
-    /* bounding sphere adjustments, per-model */
-    VkDescriptorSetAllocateInfo computeBoundingSphereAdjustmentsPerModelDescriptorAllocateInfo{};
-    computeBoundingSphereAdjustmentsPerModelDescriptorAllocateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    computeBoundingSphereAdjustmentsPerModelDescriptorAllocateInfo.descriptorPool = renderData.rdDescriptorPool;
-    computeBoundingSphereAdjustmentsPerModelDescriptorAllocateInfo.descriptorSetCount = 1;
-    computeBoundingSphereAdjustmentsPerModelDescriptorAllocateInfo.pSetLayouts = &renderData.rdAssimpComputeBoundingSpheresPerModelDescriptorLayout;
-
-    VkResult result = vkAllocateDescriptorSets(renderData.rdVkbDevice.device, &computeBoundingSphereAdjustmentsPerModelDescriptorAllocateInfo,
-      &mBoundingSphereAdjustmentPerModelDescriptorSet);
-    if (result != VK_SUCCESS) {
-      Logger::log(1, "%s error: could not allocate Assimp Bounding Sphere Adjustment per-model descriptor set (error: %i)\n", __FUNCTION__, result);
-      return false;
-    }
-
-    updateBoundingSphereDescriptorSet(renderData);
   }
 
   {
@@ -522,45 +460,6 @@ bool AssimpModel::createDescriptorSet(VkRenderData& renderData) {
   }
 
   return true;
-}
-
-void AssimpModel::updateBoundingSphereDescriptorSet(VkRenderData &renderData) {
-  VkDescriptorBufferInfo parentNodeInfo{};
-  parentNodeInfo.buffer = mShaderBoneParentBuffer.buffer;
-  parentNodeInfo.offset = 0;
-  parentNodeInfo.range = VK_WHOLE_SIZE;
-
-  VkDescriptorBufferInfo boundingSphereAdjustmentInfo{};
-  boundingSphereAdjustmentInfo.buffer = mBoundingSphereAdjustmentBuffer.buffer;
-  boundingSphereAdjustmentInfo.offset = 0;
-  boundingSphereAdjustmentInfo.range = VK_WHOLE_SIZE;
-
-  VkWriteDescriptorSet parentNodeWriteDescriptorSet{};
-  parentNodeWriteDescriptorSet.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-  parentNodeWriteDescriptorSet.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-  parentNodeWriteDescriptorSet.dstSet = mBoundingSphereAdjustmentPerModelDescriptorSet;
-  parentNodeWriteDescriptorSet.dstBinding = 0;
-  parentNodeWriteDescriptorSet.descriptorCount = 1;
-  parentNodeWriteDescriptorSet.pBufferInfo = &parentNodeInfo;
-
-  VkWriteDescriptorSet boundingSphereAdjustmentWriteDescriptorSet{};
-  boundingSphereAdjustmentWriteDescriptorSet.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-  boundingSphereAdjustmentWriteDescriptorSet.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-  boundingSphereAdjustmentWriteDescriptorSet.dstSet = mBoundingSphereAdjustmentPerModelDescriptorSet;
-  boundingSphereAdjustmentWriteDescriptorSet.dstBinding = 1;
-  boundingSphereAdjustmentWriteDescriptorSet.descriptorCount = 1;
-  boundingSphereAdjustmentWriteDescriptorSet.pBufferInfo = &boundingSphereAdjustmentInfo;
-
-  std::vector<VkWriteDescriptorSet> boundingSpheresWriteDescriptorSets =
-  { parentNodeWriteDescriptorSet, boundingSphereAdjustmentWriteDescriptorSet };
-
-  vkUpdateDescriptorSets(renderData.rdVkbDevice.device, static_cast<uint32_t>(boundingSpheresWriteDescriptorSets.size()),
-    boundingSpheresWriteDescriptorSets.data(), 0, nullptr);
-}
-
-void AssimpModel::updateBoundingSphereAdjustments(VkRenderData& renderData) {
-  ShaderStorageBuffer::uploadSsboData(renderData, mBoundingSphereAdjustmentBuffer, mModelSettings.msBoundingSphereAdjustments);
-  updateBoundingSphereDescriptorSet(renderData);
 }
 
 void AssimpModel::draw(VkRenderData &renderData, bool selectionModeActive) {
@@ -703,40 +602,38 @@ unsigned int AssimpModel::getTriangleCount() {
   return mTriangleCount;
 }
 
-void AssimpModel::setManualAABB(const glm::vec3& minPos, const glm::vec3& maxPos) {
-    getModelSettings().mManualAabbMin = glm::vec3(minPos);
-    getModelSettings().mManualAabbMax = glm::vec3(maxPos);
+void AssimpModel::setManualAABBPhysX(const glm::vec3& minPos, const glm::vec3& maxPos) {
+    getModelSettings().mManualAabbMinPhysX = glm::vec3(minPos);
+    getModelSettings().mManualAabbMaxPhysX = glm::vec3(maxPos);
 }
 
-void AssimpModel::setCapsuleDimensions(glm::vec2 radii) {
-    mModelSettings.mCapsuleDimensions = radii;
+void AssimpModel::setCapsuleDimensionsPhysX(glm::vec2 radii) {
+    mModelSettings.mCapsuleDimensionsPhysX = radii;
 }
 
-void AssimpModel::setCapsuleOffset(glm::vec3 offset) {
-    mModelSettings.mCapsuleOffset = offset;
+void AssimpModel::setCapsuleOffsetPhysX(glm::vec3 offset) {
+    mModelSettings.mCapsuleOffsetPhysX = offset;
 }
 
-void AssimpModel::setCapsuleSegments(glm::ivec2 segments) {
-    mModelSettings.mCapsuleSegments = segments;
+void AssimpModel::setCapsuleSegmentsPhysX(glm::ivec2 segments) {
+    mModelSettings.mCapsuleSegmentsPhysX = segments;
 }
 
-glm::vec2 AssimpModel::getCapsuleDimensions() {
-    return mModelSettings.mCapsuleDimensions;
+glm::vec2 AssimpModel::getCapsuleDimensionsPhysX() {
+    return mModelSettings.mCapsuleDimensionsPhysX;
 }
 
-glm::vec3 AssimpModel::getCapsuleOffset() {
-    return mModelSettings.mCapsuleOffset;
+glm::vec3 AssimpModel::getCapsuleOffsetPhysX() {
+    return mModelSettings.mCapsuleOffsetPhysX;
 }
 
-glm::ivec2 AssimpModel::getCapsuleSegments() {
-    return mModelSettings.mCapsuleSegments;
+glm::ivec2 AssimpModel::getCapsuleSegmentsPhysX() {
+    return mModelSettings.mCapsuleSegmentsPhysX;
 }
 
 void AssimpModel::cleanup(VkRenderData &renderData) {
   vkFreeDescriptorSets(renderData.rdVkbDevice.device, renderData.rdDescriptorPool, 1, &mTransformPerModelDescriptorSet);
   vkFreeDescriptorSets(renderData.rdVkbDevice.device, renderData.rdDescriptorPool, 1, &mMatrixMultPerModelDescriptorSet);
-  vkFreeDescriptorSets(renderData.rdVkbDevice.device, renderData.rdDescriptorPool, 1, &mMatrixMultPerModelEmptyOffsetDescriptorSet);
-  vkFreeDescriptorSets(renderData.rdVkbDevice.device, renderData.rdDescriptorPool, 1, &mBoundingSphereAdjustmentPerModelDescriptorSet);
   vkFreeDescriptorSets(renderData.rdVkbDevice.device, renderData.rdDescriptorPool, 1, &mMorphAnimPerModelDescriptorSet);
 
   for (auto buffer : mVertexBuffers) {
@@ -749,8 +646,6 @@ void AssimpModel::cleanup(VkRenderData &renderData) {
   ShaderStorageBuffer::cleanup(renderData, mShaderBoneMatrixOffsetBuffer);
   ShaderStorageBuffer::cleanup(renderData, mShaderBoneParentBuffer);
   ShaderStorageBuffer::cleanup(renderData, mAnimLookupBuffer);
-  ShaderStorageBuffer::cleanup(renderData, mEmptyBoneOffsetBuffer);
-  ShaderStorageBuffer::cleanup(renderData, mBoundingSphereAdjustmentBuffer);
   ShaderStorageBuffer::cleanup(renderData, mAnimMeshVerticesBuffer);
   ShaderStorageBuffer::cleanup(renderData, mInverseBoneMatrixOffsetBuffer);
 
@@ -814,14 +709,6 @@ VkDescriptorSet& AssimpModel::getMatrixMultDescriptorSet() {
   return mMatrixMultPerModelDescriptorSet;
 }
 
-VkDescriptorSet& AssimpModel::getMatrixMultEmptyOffsetDescriptorSet() {
-  return mMatrixMultPerModelEmptyOffsetDescriptorSet;
-}
-
-VkDescriptorSet& AssimpModel::getBoundingSphereDescriptorSet() {
-  return mBoundingSphereAdjustmentPerModelDescriptorSet;
-}
-
 std::vector<int32_t> AssimpModel::getBoneParentIndexList() {
   return mBoneParentIndexList;
 }
@@ -838,127 +725,15 @@ float AssimpModel::getMaxClipDuration() {
   return mMaxClipDuration;
 }
 
-void AssimpModel::setAABBLookup(std::vector<std::vector<AABB>> lookupData) {
-  mAabbLookups = lookupData;
-}
-
-AABB AssimpModel::getAABB(InstanceSettings instSettings) {
-  if (hasAnimations()) {
-    return getAnimatedAABB(instSettings);
-  } else {
-    return getNonAnimatedAABB(instSettings);
+AABB AssimpModel::getVisualBounds(const glm::mat4& worldTransform) const {
+  AABB bounds;
+  for (int corner = 0; corner < 8; ++corner) {
+    const glm::vec3 point(corner & 1 ? mVisualBoundsMax.x : mVisualBoundsMin.x,
+                         corner & 2 ? mVisualBoundsMax.y : mVisualBoundsMin.y,
+                         corner & 4 ? mVisualBoundsMax.z : mVisualBoundsMin.z);
+    bounds.addPoint(worldTransform * glm::vec4(point, 1.0f));
   }
-}
-
-AABB AssimpModel::getAnimatedAABB(InstanceSettings instSettings) {
-  const int LOOKUP_SIZE = 1023;
-  
-  float timeScaleFactor = mMaxClipDuration / static_cast<float>(LOOKUP_SIZE);
-  float invTimeScaleFactor = 1.0f / timeScaleFactor;
-  
-  /* get the AABBs of the two clips */
-  int firstLookup = std::clamp(static_cast<int>(instSettings.isFirstClipAnimPlayTimePos * invTimeScaleFactor), 0, LOOKUP_SIZE - 1);
-  AABB firstAabb =  mAabbLookups.at(instSettings.isFirstAnimClipNr).at(firstLookup);
-
-  int secondLookup = std::clamp(static_cast<int>(instSettings.isSecondClipAnimPlayTimePos * invTimeScaleFactor), 0, LOOKUP_SIZE - 1);
-  AABB secondAabb =  mAabbLookups.at(instSettings.isSecondAnimClipNr).at(secondLookup);
-
-  /* interpolate between the two AABBs */
-  AABB interpAabb;
-  glm::vec3 pt1 = glm::mix(firstAabb.getMinPos(), secondAabb.getMinPos(), instSettings.isAnimBlendFactor);
-  glm::vec3 pt2 = glm::mix(firstAabb.getMaxPos(), secondAabb.getMaxPos(), instSettings.isAnimBlendFactor);
-
-  pt1 += getModelSettings().mManualAabbMin;
-  pt2 += getModelSettings().mManualAabbMax;
-
-  interpAabb.create(pt1);
-  interpAabb.addPoint(glm::vec3(pt2.x, pt1.y, pt1.z));
-  interpAabb.addPoint(glm::vec3(pt1.x, pt2.y, pt1.z));
-  interpAabb.addPoint(glm::vec3(pt2.x, pt2.y, pt1.z));
-
-  interpAabb.addPoint(glm::vec3(pt1.x, pt1.y, pt2.z));
-  interpAabb.addPoint(glm::vec3(pt2.x, pt1.y, pt2.z));
-  interpAabb.addPoint(glm::vec3(pt1.x, pt2.y, pt2.z));
-  interpAabb.addPoint(pt2);
-
-  /* scale AABB */
-  interpAabb.setMinPos(interpAabb.getMinPos() * instSettings.isScale);
-  interpAabb.setMaxPos(interpAabb.getMaxPos() * instSettings.isScale);
-
-  /* honour swap axis */
-  glm::quat swapAxisQuat = glm::identity<glm::quat>();
-  if (instSettings.isSwapYZAxis) {
-    glm::mat4 flipMatrix = glm::rotate(glm::mat4(1.0f), glm::radians(-90.0f), glm::vec3(0.0f, 0.0f, 1.0f));
-    swapAxisQuat = glm::quat_cast(glm::rotate(flipMatrix, glm::radians(-90.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
-  }
-
-  /* rotate and re-create AABB from min and max positions */
-  AABB rotatedAabb;
-  glm::vec3 interpMinPos = interpAabb.getMinPos();
-  glm::vec3 interpMaxPos = interpAabb.getMaxPos();
-  glm::vec3 p1 = glm::quat(glm::radians(instSettings.isWorldRotation)) * swapAxisQuat * interpMinPos;
-  glm::vec3 p2 = glm::quat(glm::radians(instSettings.isWorldRotation)) * swapAxisQuat *
-  glm::vec3(interpMaxPos.x, interpMinPos.y, interpMinPos.z);
-  glm::vec3 p3 = glm::quat(glm::radians(instSettings.isWorldRotation)) * swapAxisQuat *
-  glm::vec3(interpMinPos.x, interpMaxPos.y, interpMinPos.z);
-  glm::vec3 p4 = glm::quat(glm::radians(instSettings.isWorldRotation)) * swapAxisQuat *
-  glm::vec3(interpMaxPos.x, interpMaxPos.y, interpMinPos.z);
-
-  glm::vec3 p5 = glm::quat(glm::radians(instSettings.isWorldRotation)) * swapAxisQuat *
-  glm::vec3(interpMinPos.x, interpMinPos.y, interpMaxPos.z);
-  glm::vec3 p6 = glm::quat(glm::radians(instSettings.isWorldRotation)) * swapAxisQuat *
-  glm::vec3(interpMaxPos.x, interpMinPos.y, interpMaxPos.z);
-  glm::vec3 p7 = glm::quat(glm::radians(instSettings.isWorldRotation)) * swapAxisQuat *
-  glm::vec3(interpMinPos.x, interpMaxPos.y, interpMaxPos.z);
-  glm::vec3 p8 = glm::quat(glm::radians(instSettings.isWorldRotation)) * swapAxisQuat * interpMaxPos;
-
-  rotatedAabb.create(p1);
-  rotatedAabb.addPoint(p2);
-  rotatedAabb.addPoint(p3);
-  rotatedAabb.addPoint(p4);
-  rotatedAabb.addPoint(p5);
-  rotatedAabb.addPoint(p6);
-  rotatedAabb.addPoint(p7);
-  rotatedAabb.addPoint(p8);
-
-  /* translate */
-  AABB translatedAabb;
-  translatedAabb.setMinPos(rotatedAabb.getMinPos() += instSettings.isWorldPosition);
-  translatedAabb.setMaxPos(rotatedAabb.getMaxPos() += instSettings.isWorldPosition);
-
-  const glm::vec3 finalMin = translatedAabb.getMinPos();
-  const glm::vec3 finalMax = translatedAabb.getMaxPos();
-
-  return translatedAabb;
-}
-
-AABB AssimpModel::getNonAnimatedAABB(InstanceSettings instSettings) {
-  glm::mat4 localScaleMatrix = glm::scale(glm::mat4(1.0f), glm::vec3(instSettings.isScale));
-
-  glm::mat4 localSwapAxisMatrix;
-  if (instSettings.isSwapYZAxis) {
-    glm::mat4 flipMatrix = glm::rotate(glm::mat4(1.0f), glm::radians(-90.0f), glm::vec3(0.0f, 0.0f, 1.0f));
-    localSwapAxisMatrix = glm::rotate(flipMatrix, glm::radians(-90.0f), glm::vec3(0.0f, 1.0f, 0.0f));
-  } else {
-    localSwapAxisMatrix = glm::mat4(1.0f);
-  }
-
-  glm::mat4 localRotationMatrix = glm::mat4_cast(glm::quat(glm::radians(instSettings.isWorldRotation)));
-
-  glm::mat4 localTranslationMatrix = glm::translate(glm::mat4(1.0f), instSettings.isWorldPosition);
-
-  glm::mat4 localTransformMatrix = localTranslationMatrix * localRotationMatrix *
-    localSwapAxisMatrix * localScaleMatrix * mRootTransformMatrix;
-
-  AABB modelAABB{};
-  for (const auto& mesh : mModelMeshes) {
-    for (const auto& vertex : mesh.vertices) {
-      /* we use position.w for UV coordinates, set to 1.0f */
-      modelAABB.addPoint(localTransformMatrix * glm::vec4(glm::vec3(vertex.position), 1.0f));
-    }
-  }
-
-  return modelAABB;
+  return bounds;
 }
 
 bool AssimpModel::hasAnimMeshes() {

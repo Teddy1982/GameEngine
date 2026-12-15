@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <string>
 #include <limits>
 
@@ -29,7 +30,11 @@
 
 #include "imgui_internal.h"
 
-bool UserInterface::init(VkRenderData& renderData) {
+bool UserInterface::init(VkRenderData& renderData, ModelInstanceCamData& modInstCamData, VkTextureData& skyBoxTexture) {
+  this->renderData = &renderData;
+  this->modInstCamData = &modInstCamData;
+  this->skyboxTexture = &skyBoxTexture;
+    
   IMGUI_CHECKVERSION();
 
   ImGui::CreateContext();
@@ -61,32 +66,32 @@ bool UserInterface::init(VkRenderData& renderData) {
   imguiPoolInfo.poolSizeCount = static_cast<uint32_t>(imguiPoolSizes.size());
   imguiPoolInfo.pPoolSizes = imguiPoolSizes.data();
 
-  VkResult result = vkCreateDescriptorPool(renderData.rdVkbDevice.device, &imguiPoolInfo, nullptr, &renderData.rdImguiDescriptorPool);
+  VkResult result = vkCreateDescriptorPool(this->renderData->rdVkbDevice.device, &imguiPoolInfo, nullptr, &this->renderData->rdImguiDescriptorPool);
   if (result != VK_SUCCESS) {
     Logger::log(1, "%s error: could not init ImGui descriptor pool \n", __FUNCTION__);
     return false;
   }
 
-  if (!ImGui_ImplGlfw_InitForVulkan(renderData.rdWindow, true)) {
+  if (!ImGui_ImplGlfw_InitForVulkan(this->renderData->rdWindow, true)) {
     Logger::log(1, "%s error: could not init ImGui GLFW for Vulkan \n", __FUNCTION__);
     return false;
   }
 
   ImGui_ImplVulkan_InitInfo imguiIinitInfo{};
-  imguiIinitInfo.Instance = renderData.rdVkbInstance.instance;
-  imguiIinitInfo.PhysicalDevice = renderData.rdVkbPhysicalDevice.physical_device;
-  imguiIinitInfo.Device = renderData.rdVkbDevice.device;
-  imguiIinitInfo.Queue = renderData.rdGraphicsQueue;
-  imguiIinitInfo.DescriptorPool = renderData.rdImguiDescriptorPool;
+  imguiIinitInfo.Instance = this->renderData->rdVkbInstance.instance;
+  imguiIinitInfo.PhysicalDevice = this->renderData->rdVkbPhysicalDevice.physical_device;
+  imguiIinitInfo.Device = this->renderData->rdVkbDevice.device;
+  imguiIinitInfo.Queue = this->renderData->rdGraphicsQueue;
+  imguiIinitInfo.DescriptorPool = this->renderData->rdImguiDescriptorPool;
   imguiIinitInfo.MinImageCount = 2;
-  imguiIinitInfo.ImageCount = static_cast<uint32_t>(renderData.rdSwapchainImages.size());
+  imguiIinitInfo.ImageCount = static_cast<uint32_t>(this->renderData->rdSwapchainImages.size());
   imguiIinitInfo.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
-  //  imguiIinitInfo.RenderPass = renderData.rdImGuiRenderpass;
+  //  imguiIinitInfo.RenderPass = renderData->rdImGuiRenderpass;
 
   //=======================================================================================================
    //=======================================================================================================
 
-  if (!ImGui_ImplVulkan_Init(&imguiIinitInfo, renderData.rdRenderpass)) {
+  if (!ImGui_ImplVulkan_Init(&imguiIinitInfo, this->renderData->rdRenderpass)) {
       Logger::log(1, "%s error: could not init ImGui for Vulkan \n", __FUNCTION__);
       return false;
   }
@@ -97,7 +102,7 @@ bool UserInterface::init(VkRenderData& renderData) {
   }
 
   {
-      VkCommandPool uploadPool = renderData.rdCommandPool;
+      VkCommandPool uploadPool = this->renderData->rdCommandPool;
       VkCommandBuffer cmd = CommandBuffer::createSingleShotBuffer(renderData, uploadPool);
       if (cmd == VK_NULL_HANDLE) {
           Logger::log(1, "%s error: could not create single shot cmd buffer for ImGui font upload\n", __FUNCTION__);
@@ -106,7 +111,7 @@ bool UserInterface::init(VkRenderData& renderData) {
 
       ImGui_ImplVulkan_CreateFontsTexture(cmd);
 
-      if (!CommandBuffer::submitSingleShotBuffer(renderData, uploadPool, cmd, renderData.rdGraphicsQueue)) {
+      if (!CommandBuffer::submitSingleShotBuffer(renderData, uploadPool, cmd, this->renderData->rdGraphicsQueue)) {
           Logger::log(1, "%s error: could not submit font upload command buffer\n", __FUNCTION__);
           return false;
       }
@@ -128,7 +133,7 @@ bool UserInterface::init(VkRenderData& renderData) {
   return true;
 }
 
-void UserInterface::createFrame(VkRenderData &renderData) {
+void UserInterface::createFrame() {
   ImGui_ImplVulkan_NewFrame();
   ImGui_ImplGlfw_NewFrame();
   ImGui::NewFrame();
@@ -143,7 +148,7 @@ void UserInterface::createFrame(VkRenderData &renderData) {
   if (!mHideEditor) {
       inspectorWindow.createFrame();
       projectWindow.createFrame();
-      createPositionsWindow(renderData, *modInstCamData);
+      createPositionsWindow();
   }
 
   if (ImGuiDockNode* centralNode =
@@ -152,19 +157,47 @@ void UserInterface::createFrame(VkRenderData &renderData) {
       const ImVec2 mainPos = ImGui::GetMainViewport()->Pos;
 
       // Position relativ zum Hauptfenster.
-      renderData.rdSceneViewportPos = glm::vec2(
+      renderData->rdSceneViewportPos = glm::vec2(
           centralNode->Pos.x - mainPos.x,
           centralNode->Pos.y - mainPos.y
       );
 
-      renderData.rdSceneViewportSize = glm::vec2(
+      renderData->rdSceneViewportSize = glm::vec2(
           centralNode->Size.x,
           centralNode->Size.y
       );
   }
 }
 
-void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstanceCamData& modInstCamData) {
+#ifdef GAMEENGINE_PHYSX
+namespace {
+  void drawPhysXMenu(VkRenderData& renderData) {
+    if (!ImGui::BeginMenu("PhysX")) {
+        return;
+    }
+
+    auto& preview = renderData.rdPhysXPreviewOptions;
+    ImGui::MenuItem("AABB (Hit Zone Bounds)", nullptr, &preview.box);
+    ImGui::MenuItem("Box Collider", nullptr, &preview.boxCollider);
+    ImGui::MenuItem("Sphere", nullptr, &preview.sphere);
+    ImGui::MenuItem("Capsule", nullptr, &preview.capsule);
+    ImGui::MenuItem("Hit Zones", nullptr, &preview.hitZones);
+    ImGui::Separator();
+    ImGui::TextDisabled("Show on");
+    const auto scopeItem = [&](const char* label, PhysXPreviewScope scope) {
+        if (ImGui::MenuItem(label, nullptr, preview.scope == scope)) {
+            preview.scope = scope;
+        }
+    };
+    scopeItem("All Instances", PhysXPreviewScope::all);
+    scopeItem("Selected Instance", PhysXPreviewScope::selected);
+    scopeItem("Colliding Instances", PhysXPreviewScope::colliding);
+    ImGui::EndMenu();
+  }
+}
+#endif
+
+void UserInterface::createSettingsWindow() {
     ImGuiIO& io = ImGui::GetIO();
     ImGuiWindowFlags imguiWindowFlags = 0;
 
@@ -184,25 +217,25 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
 
     if (ImGui::BeginMainMenuBar()) {
         if (ImGui::BeginMenu("File")) {
-            ImGui::MenuItem("New Config", "CTRL+N", &renderData.rdNewConfigRequest);
-            ImGui::MenuItem("Load Config", "CTRL+L", &renderData.rdLoadConfigRequest);
-            ImGui::BeginDisabled(modInstCamData.micModelList.size() == 1);
-            ImGui::MenuItem("Save Config", "CTRL+S", &renderData.rdSaveConfigRequest);
+            ImGui::MenuItem("New Config", "CTRL+N", &renderData->rdNewConfigRequest);
+            ImGui::MenuItem("Load Config", "CTRL+L", &renderData->rdLoadConfigRequest);
+            ImGui::BeginDisabled(modInstCamData->micModelList.size() == 1);
+            ImGui::MenuItem("Save Config", "CTRL+S", &renderData->rdSaveConfigRequest);
             ImGui::EndDisabled();
-            ImGui::MenuItem("Exit", "CTRL+Q", &renderData.rdRequestApplicationExit);
+            ImGui::MenuItem("Exit", "CTRL+Q", &renderData->rdRequestApplicationExit);
             ImGui::EndMenu();
         }
 
         if (ImGui::BeginMenu("Edit")) {
-            ImGui::BeginDisabled(modInstCamData.micSettingsContainer->getUndoSize() == 0);
+            ImGui::BeginDisabled(modInstCamData->micSettingsContainer->getUndoSize() == 0);
             if (ImGui::MenuItem("Undo", "CTRL+Z")) {
-                modInstCamData.micUndoCallbackFunction();
+                modInstCamData->micUndoCallbackFunction();
             }
             ImGui::EndDisabled();
 
-            ImGui::BeginDisabled(modInstCamData.micSettingsContainer->getRedoSize() == 0);
+            ImGui::BeginDisabled(modInstCamData->micSettingsContainer->getRedoSize() == 0);
             if (ImGui::MenuItem("Redo", "CTRL+Y")) {
-                modInstCamData.micRedoCallbackFunction();
+                modInstCamData->micRedoCallbackFunction();
             }
             ImGui::EndDisabled();
             ImGui::EndMenu();
@@ -216,71 +249,6 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
         if (ImGui::BeginMenu("Levels")) {
             ImGui::MenuItem("Load Level...", nullptr, &loadLevelRequest);
             ImGui::MenuItem("Load Skybox...", nullptr, &loadSkyboxRequest);
-            ImGui::EndMenu();
-        }
-
-        if (ImGui::BeginMenu("Collisions")) {
-            if (ImGui::BeginMenu("Collision-Check")) {
-                if (ImGui::RadioButton("None##CollCheck",
-                    renderData.rdCheckCollisions == collisionChecks::none)) {
-                    renderData.rdCheckCollisions = collisionChecks::none;
-                }
-                if (ImGui::RadioButton("2D Bounding Box##CollCheck",
-                    renderData.rdCheckCollisions == collisionChecks::boundingBox)) {
-                    renderData.rdCheckCollisions = collisionChecks::boundingBox;
-                }
-                if (ImGui::RadioButton("Bounding Spheres##CollCheck",
-                    renderData.rdCheckCollisions == collisionChecks::boundingSpheres)) {
-                    renderData.rdCheckCollisions = collisionChecks::boundingSpheres;
-                }
-                ImGui::EndMenu();
-            }
-            if (ImGui::BeginMenu("AABB")) {
-                if (ImGui::RadioButton("None##AABB", renderData.rdDrawCollisionAABBs == collisionDebugDraw::none)) {
-                    renderData.rdDrawCollisionAABBs = collisionDebugDraw::none;
-                }
-                if (ImGui::RadioButton("Colliding##AABB", renderData.rdDrawCollisionAABBs == collisionDebugDraw::colliding)) {
-                    renderData.rdDrawCollisionAABBs = collisionDebugDraw::colliding;
-                }
-                if (ImGui::RadioButton("Selected##AABB", renderData.rdDrawCollisionAABBs == collisionDebugDraw::selected)) {
-                    renderData.rdDrawCollisionAABBs = collisionDebugDraw::selected;
-                }
-                if (ImGui::RadioButton("All##AABB", renderData.rdDrawCollisionAABBs == collisionDebugDraw::all)) {
-                    renderData.rdDrawCollisionAABBs = collisionDebugDraw::all;
-                }
-                ImGui::EndMenu();
-            }
-            if (ImGui::BeginMenu("Bounding Sphere")) {
-                if (ImGui::RadioButton("None##Sphere",
-                    renderData.rdDrawBoundingSpheres == collisionDebugDraw::none)) {
-                    renderData.rdDrawBoundingSpheres = collisionDebugDraw::none;
-                }
-                if (ImGui::RadioButton("Colliding##Sphere",
-                    renderData.rdDrawBoundingSpheres == collisionDebugDraw::colliding)) {
-                    renderData.rdDrawBoundingSpheres = collisionDebugDraw::colliding;
-                }
-                if (ImGui::RadioButton("Selected##Sphere",
-                    renderData.rdDrawBoundingSpheres == collisionDebugDraw::selected)) {
-                    renderData.rdDrawBoundingSpheres = collisionDebugDraw::selected;
-                }
-                if (ImGui::RadioButton("All##Sphere",
-                    renderData.rdDrawBoundingSpheres == collisionDebugDraw::all)) {
-                    renderData.rdDrawBoundingSpheres = collisionDebugDraw::all;
-                }
-                ImGui::EndMenu();
-            }
-            if (ImGui::BeginMenu("Bounding Capsule")) {
-                if (ImGui::RadioButton("None##Capsule",
-                    renderData.rdDrawBoundingCapsules == collisionDebugDraw::none)) {
-                    renderData.rdDrawBoundingCapsules = collisionDebugDraw::none;
-                }
-                if (ImGui::RadioButton("Selected##Capsule",
-                    renderData.rdDrawBoundingCapsules == collisionDebugDraw::capsule)) {
-                    renderData.rdDrawBoundingCapsules = collisionDebugDraw::capsule;
-                }
-                ImGui::EndMenu();
-            }
-
             ImGui::EndMenu();
         }
 
@@ -299,9 +267,13 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
             ImGui::EndMenu();
         }
 
+#ifdef GAMEENGINE_PHYSX
+        drawPhysXMenu(*renderData);
+#endif
+
         if (!mControlsHelpText.empty()) {
             if (ImGui::BeginMenu("Help")) {
-                ImGui::MenuItem("Show Controls", "F1", &renderData.rdShowControlsHelpRequest);
+                ImGui::MenuItem("Show Controls", "F1", &renderData->rdShowControlsHelpRequest);
                 ImGui::EndMenu();
             }
         }
@@ -309,7 +281,7 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
     }
 
     /* application exit */
-    if (renderData.rdRequestApplicationExit) {
+    if (renderData->rdRequestApplicationExit) {
         ImGuiFileDialog::Instance()->Close();
         ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
         ImGui::OpenPopup("Do you want to quit?");
@@ -321,19 +293,19 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
         /* cheating a bit to get buttons more to the center */
         ImGui::Indent();
         if (ImGui::Button("OK") || ImGui::IsKeyPressed(ImGui::GetKeyIndex(ImGuiKey_Enter))) {
-            if (modInstCamData.micGetConfigDirtyCallbackFunction()) {
+            if (modInstCamData->micGetConfigDirtyCallbackFunction()) {
                 openUnsavedChangesExitDialog = true;
-                renderData.rdRequestApplicationExit = false;
+                renderData->rdRequestApplicationExit = false;
             }
             else {
-                renderData.rdAppExitCallbackFunction();
+                renderData->rdAppExitCallbackFunction();
             }
             ImGui::CloseCurrentPopup();
         }
 
         ImGui::SameLine();
         if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGui::GetKeyIndex(ImGuiKey_Escape))) {
-            renderData.rdRequestApplicationExit = false;
+            renderData->rdRequestApplicationExit = false;
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
@@ -352,25 +324,25 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
         /* cheating a bit to get buttons more to the center */
         ImGui::Indent();
         if (ImGui::Button("OK") || ImGui::IsKeyPressed(ImGui::GetKeyIndex(ImGuiKey_Enter))) {
-            renderData.rdAppExitCallbackFunction();
+            renderData->rdAppExitCallbackFunction();
             ImGui::CloseCurrentPopup();
         }
 
         ImGui::SameLine();
         if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGui::GetKeyIndex(ImGuiKey_Escape))) {
-            renderData.rdRequestApplicationExit = false;
+            renderData->rdRequestApplicationExit = false;
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
     }
 
     /* new config */
-    if (renderData.rdNewConfigRequest) {
-        if (modInstCamData.micGetConfigDirtyCallbackFunction()) {
+    if (renderData->rdNewConfigRequest) {
+        if (modInstCamData->micGetConfigDirtyCallbackFunction()) {
             openUnsavedChangesNewDialog = true;
         }
         else {
-            modInstCamData.micNewConfigCallbackFunction();
+            modInstCamData->micNewConfigCallbackFunction();
         }
     }
 
@@ -387,7 +359,7 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
         /* cheating a bit to get buttons more to the center */
         ImGui::Indent();
         if (ImGui::Button("OK") || ImGui::IsKeyPressed(ImGui::GetKeyIndex(ImGuiKey_Enter))) {
-            modInstCamData.micNewConfigCallbackFunction();
+            modInstCamData->micNewConfigCallbackFunction();
             ImGui::CloseCurrentPopup();
         }
 
@@ -401,7 +373,7 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
     const std::string defaultFileName = "config/conf.acfg";
 
     /* load config */
-    if (renderData.rdLoadConfigRequest) {
+    if (renderData->rdLoadConfigRequest) {
         IGFD::FileDialogConfig config;
         config.path = ".";
         config.countSelectionMax = 1;
@@ -415,12 +387,12 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
     bool loadSuccessful = true;
     if (ImGuiFileDialog::Instance()->Display("LoadConfigFile")) {
         if (ImGuiFileDialog::Instance()->IsOk()) {
-            if (modInstCamData.micGetConfigDirtyCallbackFunction()) {
+            if (modInstCamData->micGetConfigDirtyCallbackFunction()) {
                 openUnsavedChangesLoadDialog = true;
             }
             else {
                 std::string filePathName = ImGuiFileDialog::Instance()->GetFilePathName();
-                loadSuccessful = modInstCamData.micLoadConfigCallbackFunction(filePathName);
+                loadSuccessful = modInstCamData->micLoadConfigCallbackFunction(filePathName);
             }
         }
         ImGuiFileDialog::Instance()->Close();
@@ -440,7 +412,7 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
         ImGui::Indent();
         if (ImGui::Button("OK") || ImGui::IsKeyPressed(ImGui::GetKeyIndex(ImGuiKey_Enter))) {
             std::string filePathName = ImGuiFileDialog::Instance()->GetFilePathName();
-            loadSuccessful = modInstCamData.micLoadConfigCallbackFunction(filePathName);
+            loadSuccessful = modInstCamData->micLoadConfigCallbackFunction(filePathName);
             ImGui::CloseCurrentPopup();
         }
 
@@ -472,7 +444,7 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
     }
 
     /* save config */
-    if (renderData.rdSaveConfigRequest) {
+    if (renderData->rdSaveConfigRequest) {
         IGFD::FileDialogConfig config;
         config.path = ".";
         config.countSelectionMax = 1;
@@ -487,10 +459,10 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
     if (ImGuiFileDialog::Instance()->Display("SaveConfigFile")) {
         if (ImGuiFileDialog::Instance()->IsOk()) {
             std::string filePathName = ImGuiFileDialog::Instance()->GetFilePathName();
-            saveSuccessful = modInstCamData.micSaveConfigCallbackFunction(filePathName);
+            saveSuccessful = modInstCamData->micSaveConfigCallbackFunction(filePathName);
 
             if (saveSuccessful) {
-                modInstCamData.micSetConfigDirtyCallbackFunction(false);
+                modInstCamData->micSetConfigDirtyCallbackFunction(false);
             }
         }
         ImGuiFileDialog::Instance()->Close();
@@ -542,7 +514,7 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
             /* Windows does understand forward slashes, but std::filesystem preferres backslashes... */
             std::replace(filePathName.begin(), filePathName.end(), '\\', '/');
 
-            if (!modInstCamData.micModelAddCallbackFunction(filePathName, true, true)) {
+            if (!modInstCamData->micModelAddCallbackFunction(filePathName, true, true)) {
                 Logger::log(1, "%s error: unable to load model file '%s', unnown error \n", __FUNCTION__, filePathName.c_str());
             }
         }
@@ -575,13 +547,13 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
             /* Windows does understand forward slashes, but std::filesystem preferres backslashes... */
             std::replace(filePathName.begin(), filePathName.end(), '\\', '/');
 
-            if (!modInstCamData.micLevelAddCallbackFunction(filePathName)) {
+            if (!modInstCamData->micLevelAddCallbackFunction(filePathName)) {
                 Logger::log(1, "%s error: unable to load level file '%s', unnown error \n", __FUNCTION__, filePathName.c_str());
             }
             else {
                 Level level;
                 level.fileType = FileType::LEVEL;
-                level.level = modInstCamData.micLevels.at(modInstCamData.micSelectedLevel);
+                level.level = modInstCamData->micLevels.at(modInstCamData->micSelectedLevel);
                 level.name = currentPath.filename().string();
                 levelHierarchy.addLevel(level);
             }
@@ -614,7 +586,7 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
             /* Windows does understand forward slashes, but std::filesystem preferres backslashes... */
             std::replace(filePathName.begin(), filePathName.end(), '\\', '/');
 
-            if (!Texture::loadCubemapTexture(renderData, *skyboxTexture, filePathName, false)) {
+            if (!Texture::loadCubemapTexture(*renderData, *skyboxTexture, filePathName, false)) {
                 mSkyboxValid = false;
                 Logger::log(1, "%s error: could not load skybox texture '%s'\n", __FUNCTION__, filePathName.c_str());
             }
@@ -627,7 +599,7 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
     }
 
     /* show help text */
-    if (renderData.rdShowControlsHelpRequest && !mControlsHelpText.empty()) {
+    if (renderData->rdShowControlsHelpRequest && !mControlsHelpText.empty()) {
         ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
         ImGui::OpenPopup("Controls");
     }
@@ -714,28 +686,28 @@ void UserInterface::createSettingsWindow(VkRenderData& renderData, ModelInstance
     }
 
     /* reset values to false to avoid side-effects */
-    renderData.rdNewConfigRequest = false;
-    renderData.rdLoadConfigRequest = false;
-    renderData.rdSaveConfigRequest = false;
-    renderData.rdShowControlsHelpRequest = false;
+    renderData->rdNewConfigRequest = false;
+    renderData->rdLoadConfigRequest = false;
+    renderData->rdSaveConfigRequest = false;
+    renderData->rdShowControlsHelpRequest = false;
 
     if (mLoadedLevels && !mHideEditor) {
         levelHierarchy.createFrame();
     }
 
     if (mShowGameObjects && !mHideEditor) {
-        gameObjectHierarchy.createFrame();
+        gameObjectHierarchy.createFrame(renderData->rdApplicationMode == appMode::edit);
     }
 
     if (mShowLevelSettings && !mHideEditor) {
-        createFrameLevel(renderData, modInstCamData);
+        createFrameLevel();
     }
 
     if (mDrawSkybox && mSkyboxValid) {
-        renderData.rdDrawSkybox = true;
+        renderData->rdDrawSkybox = true;
     }
     else {
-        renderData.rdDrawSkybox = false;
+        renderData->rdDrawSkybox = false;
     }
 }
 
@@ -751,7 +723,7 @@ void UserInterface::hideMouse(bool hide) {
   }
 }
 
-void UserInterface::createStatusBar(VkRenderData& renderData, ModelInstanceCamData& modInstCamData) {
+void UserInterface::createStatusBar() {
     if (!mStatusBarVisible || mHideEditor) {
         return;
     }
@@ -762,9 +734,9 @@ void UserInterface::createStatusBar(VkRenderData& renderData, ModelInstanceCamDa
         ImGuiWindowFlags_NoScrollbar |
         ImGuiWindowFlags_NoResize;
 
-    // Ausgewählte Instanz prüfen.
-    const int instanceIndex = modInstCamData.micSelectedInstance;
-    const auto& instances = modInstCamData.micAssimpInstances;
+    // Ausgewï¿½hlte Instanz prï¿½fen.
+    const int instanceIndex = modInstCamData->micSelectedInstance;
+    const auto& instances = modInstCamData->micAssimpInstances;
 
     if (instanceIndex >= 0 && static_cast<std::size_t>(instanceIndex) < instances.size()) {
 
@@ -775,9 +747,9 @@ void UserInterface::createStatusBar(VkRenderData& renderData, ModelInstanceCamDa
         inspectorWindow.mCurrentInstance.reset();
     }
 
-    ImGui::SetNextWindowPos(ImVec2(0.0f, renderData.rdHeight - 35.0f), ImGuiCond_Always);
+    ImGui::SetNextWindowPos(ImVec2(0.0f, renderData->rdHeight - 35.0f), ImGuiCond_Always);
 
-    ImGui::SetNextWindowSize(ImVec2(renderData.rdWidth, 35.0f));
+    ImGui::SetNextWindowSize(ImVec2(renderData->rdWidth, 35.0f));
 
     ImGui::SetNextWindowBgAlpha(0.5f);
 
@@ -786,15 +758,15 @@ void UserInterface::createStatusBar(VkRenderData& renderData, ModelInstanceCamDa
         ImGui::TextUnformatted("Mode (F10):");
         ImGui::SameLine();
 
-        if (ImGui::Button(renderData.mAppModeMap.at(renderData.rdApplicationMode).c_str())) {
-            if (modInstCamData.micSsetAppModeCallbackFunction) {
-                modInstCamData.micSsetAppModeCallbackFunction(++renderData.rdApplicationMode);
+        if (ImGui::Button(renderData->mAppModeMap.at(renderData->rdApplicationMode).c_str())) {
+            if (modInstCamData->micSsetAppModeCallbackFunction) {
+                modInstCamData->micSsetAppModeCallbackFunction(++renderData->rdApplicationMode);
             }
         }
 
-        // Auch die ausgewählte Kamera prüfen.
-        const int cameraIndex = modInstCamData.micSelectedCamera;
-        const auto& cameras = modInstCamData.micCameras;
+        // Auch die ausgewï¿½hlte Kamera prï¿½fen.
+        const int cameraIndex = modInstCamData->micSelectedCamera;
+        const auto& cameras = modInstCamData->micCameras;
 
         const char* cameraName = "Keine";
 
@@ -815,7 +787,7 @@ void UserInterface::createStatusBar(VkRenderData& renderData, ModelInstanceCamDa
             const InstanceSettings settings = inspectorWindow.mCurrentInstance->getInstanceSettings();
 
             ImGui::Text(" | Speed: %2.4f | Accel: %2.4f | State: %6s", glm::length(settings.isSpeed), 
-                glm::length(settings.isAccel), modInstCamData.micMoveStateMap.at(settings.isMoveState).c_str()
+                glm::length(settings.isAccel), modInstCamData->micMoveStateMap.at(settings.isMoveState).c_str()
             );
         }
         else {
@@ -826,8 +798,8 @@ void UserInterface::createStatusBar(VkRenderData& renderData, ModelInstanceCamDa
     ImGui::End();
 }
 
-void UserInterface::createPositionsWindow(VkRenderData& renderData, ModelInstanceCamData& modInstCamData) {
-    std::shared_ptr<BoundingBox3D> worldBoundaries = modInstCamData.micWorldGetBoundariesCallbackFunction();
+void UserInterface::createPositionsWindow() {
+    std::shared_ptr<BoundingBox3D> worldBoundaries = modInstCamData->micWorldGetBoundariesCallbackFunction();
     /* window closed */
     if (!mInstancePosWindowOpen) {
         return;
@@ -868,7 +840,7 @@ void UserInterface::createPositionsWindow(VkRenderData& renderData, ModelInstanc
 
     mOctreeLines.vertices.clear();
     /* draw octree boxes first */
-    const std::vector<BoundingBox3D> treeBoxes = modInstCamData.micOctreeGetBoxesCallbackFunction();
+    const std::vector<BoundingBox3D> treeBoxes = modInstCamData->micOctreeGetBoxesCallbackFunction();
     for (const auto& box : treeBoxes) {
         AABB boxAABB{};
         boxAABB.create(box.getFrontTopLeft());
@@ -879,7 +851,7 @@ void UserInterface::createPositionsWindow(VkRenderData& renderData, ModelInstanc
     }
 
     /* draw instance AABBs second */
-    for (const auto& instance : modInstCamData.micAssimpInstances) {
+    for (const auto& instance : modInstCamData->micAssimpInstances) {
         InstanceSettings instSettings = instance->getInstanceSettings();
         int instanceId = instSettings.isInstanceIndexPosition;
         /* skip null instance */
@@ -887,15 +859,15 @@ void UserInterface::createPositionsWindow(VkRenderData& renderData, ModelInstanc
             continue;
         }
 
-        AABB instanceAABB = instance->getModel()->getAABB(instSettings);
+        AABB instanceAABB = instance->getModel()->getVisualBounds(instance->getWorldTransformMatrix());
 
-        const auto iter = std::find_if(modInstCamData.micInstanceCollisions.begin(), modInstCamData.micInstanceCollisions.end(),
+        const auto iter = std::find_if(modInstCamData->micInstanceCollisions.begin(), modInstCamData->micInstanceCollisions.end(),
             [instanceId](std::pair<int, int> values) {
                 return instanceId == values.first || instanceId == values.second;
             });
 
         std::shared_ptr<VkLineMesh> instanceLines = nullptr;
-        if (iter != modInstCamData.micInstanceCollisions.end()) {
+        if (iter != modInstCamData->micInstanceCollisions.end()) {
             /* colliding instances in red */
             instanceLines = instanceAABB.getAABBLines(red);
         }
@@ -906,7 +878,7 @@ void UserInterface::createPositionsWindow(VkRenderData& renderData, ModelInstanc
         mOctreeLines.vertices.insert(mOctreeLines.vertices.end(), instanceLines->vertices.begin(), instanceLines->vertices.end());
 
         /* draw a green box around the selected instance */
-        if (modInstCamData.micSelectedInstance == instanceId) {
+        if (modInstCamData->micSelectedInstance == instanceId) {
             instanceAABB.setMinPos(instanceAABB.getMinPos() - glm::vec3(1.0f));
             instanceAABB.setMaxPos(instanceAABB.getMaxPos() + glm::vec3(1.0f));
             instanceLines = instanceAABB.getAABBLines(green);
@@ -946,10 +918,10 @@ void UserInterface::createPositionsWindow(VkRenderData& renderData, ModelInstanc
             ImColor(startVert.color.r, startVert.color.g, startVert.color.b, 0.6f));
     }
 
-    if (renderData.rdDrawLevelWireframeMiniMap) {
-        for (int i = 0; i < renderData.rdLevelWireframeMiniMapMesh->vertices.size(); i += 2) {
-            VkLineVertex startVert = renderData.rdLevelWireframeMiniMapMesh->vertices.at(i);
-            VkLineVertex endVert = renderData.rdLevelWireframeMiniMapMesh->vertices.at(i + 1);
+    if (renderData->rdDrawLevelWireframeMiniMap) {
+        for (int i = 0; i < renderData->rdLevelWireframeMiniMapMesh->vertices.size(); i += 2) {
+            VkLineVertex startVert = renderData->rdLevelWireframeMiniMapMesh->vertices.at(i);
+            VkLineVertex endVert = renderData->rdLevelWireframeMiniMapMesh->vertices.at(i + 1);
 
             glm::vec3 startPos = mOctreeViewMat * startVert.position;
             glm::vec3 endPos = mOctreeViewMat * endVert.position;
@@ -969,7 +941,7 @@ void UserInterface::createPositionsWindow(VkRenderData& renderData, ModelInstanc
     ImGui::End();
 }
 
-void UserInterface::createFrameLevel(VkRenderData& renderData, ModelInstanceCamData& modInstCamData) {
+void UserInterface::createFrameLevel() {
     ImGuiIO& io = ImGui::GetIO();
     ImGuiWindowFlags imguiWindowFlags = 0;
 
@@ -977,23 +949,14 @@ void UserInterface::createFrameLevel(VkRenderData& renderData, ModelInstanceCamD
     ImGuiSliderFlags flags = ImGuiSliderFlags_AlwaysClamp;
 
     if (ImGui::Begin("Level Settings", &mShowLevelSettings, imguiWindowFlags)) {
-        /* state is changed during model deletion, so save it first */
-        bool levelListEmtpy = modInstCamData.micLevels.size() == 1;
-        bool nullLevelSelected = modInstCamData.micSelectedLevel == 0;
-        std::string selectedLevelName = "None";
-
+        const int levelIndex = modInstCamData->micSelectedLevel;
+        const bool validLevel = levelIndex > 0 && static_cast<std::size_t>(levelIndex) < modInstCamData->micLevels.size();
         LevelSettings settings;
 
-        if (levelHierarchy.selectedIndex != -1) {
-            if (!nullLevelSelected) {
-                if (mCurrentLevel != modInstCamData.micLevels.at(modInstCamData.micSelectedLevel)) {
-                    mCurrentLevel = modInstCamData.micLevels.at(modInstCamData.micSelectedLevel);
-                }
-                settings = mCurrentLevel->getLevelSettings();
-                selectedLevelName = levelHierarchy.levels.at(levelHierarchy.selectedIndex).name;
-            }
-
-            ImGui::BeginDisabled(levelListEmtpy);
+        if (validLevel && levelHierarchy.selectedIndex >= 0 &&
+            static_cast<std::size_t>(levelHierarchy.selectedIndex) < levelHierarchy.levels.size()) {
+            mCurrentLevel = modInstCamData->micLevels[levelIndex];
+            settings = mCurrentLevel->getLevelSettings();
 
             /* map with loaded levels */
             ImGui::AlignTextToFramePadding();
@@ -1050,57 +1013,59 @@ void UserInterface::createFrameLevel(VkRenderData& renderData, ModelInstanceCamD
             }
 
             ImGui::AlignTextToFramePadding();
-            ImGui::Text("Colliding Tris:    %10i", renderData.rdNumberOfCollidingTriangles);
+            ImGui::Text("PhysX Wall Contacts:    %10i", renderData->rdNumberOfCollidingTriangles);
             ImGui::AlignTextToFramePadding();
-            ImGui::Text("Ground Tris:       %10i", renderData.rdNumberOfCollidingGroundTriangles);
+            ImGui::Text("PhysX Grounded:       %10i", renderData->rdNumberOfCollidingGroundTriangles);
 
             ImGui::AlignTextToFramePadding();
             ImGui::Text("Max Ground Slope:  ");
             ImGui::SameLine();
-            ImGui::SliderFloat("##MaxSlope", &renderData.rdMaxLevelGroundSlopeAngle,
+            ImGui::SliderFloat("##MaxSlope", &renderData->rdMaxLevelGroundSlopeAngle,
                 0.0f, 45.0f, "%.2f", flags);
             if (ImGui::IsItemDeactivatedAfterEdit() || ImGui::IsItemActive()) {
                 recreateLevelData = true;
             }
 
             ImGui::AlignTextToFramePadding();
-            ImGui::Text("Max Stair Height:  ");
+            ImGui::Text("Nav Stair Height:  ");
             ImGui::SameLine();
-            ImGui::SliderFloat("##MaxStairHeight", &renderData.rdMaxStairstepHeight,
+            ImGui::SliderFloat("##MaxStairHeight", &renderData->rdMaxStairstepHeight,
                 0.1f, 3.0f, "%.2f", flags);
             if (ImGui::IsItemDeactivatedAfterEdit() || ImGui::IsItemActive()) {
                 recreateLevelData = true;
             }
 
             ImGui::AlignTextToFramePadding();
-            ImGui::Text("Simple Gravity:    ");
+            ImGui::Text("PhysX Gravity:     ");
             ImGui::SameLine();
-            ImGui::Checkbox("##EnableGravity", &renderData.rdEnableSimpleGravity);
+            ImGui::Checkbox("##EnableGravity", &renderData->rdEnablePhysXGravity);
 
+#ifdef GAMEENGINE_PHYSX
             ImGui::AlignTextToFramePadding();
-            ImGui::Text("Draw AABB:         ");
+            ImGui::Text("Draw Level Collision:");
             ImGui::SameLine();
-            ImGui::Checkbox("##DrawLevelAABB", &renderData.rdDrawLevelAABB);
+            ImGui::Checkbox("##DrawLevelCollision", &renderData->rdDrawPhysXContactTriangles);
+#endif
 
             ImGui::AlignTextToFramePadding();
             ImGui::Text("Draw Wireframe:    ");
             ImGui::SameLine();
-            ImGui::Checkbox("##DrawLevelWireframe", &renderData.rdDrawLevelWireframe);
+            ImGui::Checkbox("##DrawLevelWireframe", &renderData->rdDrawLevelWireframe);
 
             ImGui::AlignTextToFramePadding();
             ImGui::Text("Draw Wire Map:     ");
             ImGui::SameLine();
-            ImGui::Checkbox("##DrawLevelWireframeMiniMap", &renderData.rdDrawLevelWireframeMiniMap);
+            ImGui::Checkbox("##DrawLevelWireframeMiniMap", &renderData->rdDrawLevelWireframeMiniMap);
 
             ImGui::AlignTextToFramePadding();
-            ImGui::Text("Draw Octree:       ");
+            ImGui::Text("Draw Nav Octree:       ");
             ImGui::SameLine();
-            ImGui::Checkbox("##DrawLevelOctree", &renderData.rdDrawLevelOctree);
+            ImGui::Checkbox("##DrawLevelOctree", &renderData->rdDrawLevelOctree);
 
             ImGui::AlignTextToFramePadding();
             ImGui::Text("Octree Max Depth:  ");
             ImGui::SameLine();
-            ImGui::SliderInt("##LevelOctreeMaxDepth", &renderData.rdLevelOctreeMaxDepth, 1, 10, "%d", flags);
+            ImGui::SliderInt("##LevelOctreeMaxDepth", &renderData->rdLevelOctreeMaxDepth, 1, 10, "%d", flags);
             if (ImGui::IsItemDeactivatedAfterEdit() || ImGui::IsItemActive()) {
                 recreateLevelData = true;
             }
@@ -1108,39 +1073,30 @@ void UserInterface::createFrameLevel(VkRenderData& renderData, ModelInstanceCamD
             ImGui::AlignTextToFramePadding();
             ImGui::Text("Octree Threshold:  ");
             ImGui::SameLine();
-            ImGui::SliderInt("##LevelOctreeThreshold", &renderData.rdLevelOctreeThreshold, 1, 20, "%d", flags);
+            ImGui::SliderInt("##LevelOctreeThreshold", &renderData->rdLevelOctreeThreshold, 1, 20, "%d", flags);
             if (ImGui::IsItemDeactivatedAfterEdit() || ImGui::IsItemActive()) {
                 recreateLevelData = true;
             }
 
             ImGui::AlignTextToFramePadding();
-            ImGui::Text("Draw Ground Tris:  ");
+            ImGui::Text("Draw PhysX Grounded:  ");
             ImGui::SameLine();
-            ImGui::Checkbox("##DrawGroundTriangles", &renderData.rdDrawGroundTriangles);
-
-            ImGui::AlignTextToFramePadding();
-            ImGui::Text("Draw Collisions:   ");
-            ImGui::SameLine();
-            ImGui::Checkbox("##DrawLevelCollidingTriangles", &renderData.rdDrawLevelCollisionTriangles);
+            ImGui::Checkbox("##DrawGroundTriangles", &renderData->rdDrawGroundTriangles);
 
             ImGui::AlignTextToFramePadding();
             ImGui::Text("Draw Neighbor Tris:");
             ImGui::SameLine();
-            ImGui::Checkbox("##DrawGroundNeihgbors", &renderData.rdDrawNeighborTriangles);
+            ImGui::Checkbox("##DrawGroundNeihgbors", &renderData->rdDrawNeighborTriangles);
 
             ImGui::AlignTextToFramePadding();
             ImGui::Text("Draw Instance Path:");
             ImGui::SameLine();
-            ImGui::Checkbox("##DrawInstancePaths", &renderData.rdDrawInstancePaths);
+            ImGui::Checkbox("##DrawInstancePaths", &renderData->rdDrawInstancePaths);
 
-            if (!nullLevelSelected) {
-                modInstCamData.micLevels.at(modInstCamData.micSelectedLevel)->setLevelSettings(settings);
-                if (recreateLevelData) {
-                    modInstCamData.micLevelGenerateLevelDataCallbackFunction();
-                }
+            mCurrentLevel->setLevelSettings(settings);
+            if (recreateLevelData) {
+                modInstCamData->micLevelGenerateLevelDataCallbackFunction();
             }
-
-            ImGui::EndDisabled();
         }
         else {
             ImGui::Text("No Level Selected");
@@ -1156,8 +1112,8 @@ void UserInterface::resetPositionWindowOctreeView() {
     mOctreeTranslation = glm::vec3(0.0f);
 }
 
-void UserInterface::render(VkRenderData& renderData) {
-    // Falls die Steuerung verändert wird, erscheint dieses Fenster
+void UserInterface::render() {
+    // Falls die Steuerung verï¿½ndert wird, erscheint dieses Fenster
     if (mControlsSetting) {
         ImGui::SetNextWindowPos(thinkingWindowPos);
         ImGui::SetNextWindowSize(ImVec2(250, 100));
@@ -1169,14 +1125,14 @@ void UserInterface::render(VkRenderData& renderData) {
     }
     
     ImGui::Render();
-    ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), renderData.rdImGuiCommandBuffer);
+    ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), renderData->rdImGuiCommandBuffer);
 }
 
-void UserInterface::cleanup(VkRenderData& renderData) {
+void UserInterface::cleanup() {
   ImGui_ImplVulkan_Shutdown();
   ImGui_ImplGlfw_Shutdown();
 
   ImNodes::DestroyContext();
-  vkDestroyDescriptorPool(renderData.rdVkbDevice.device, renderData.rdImguiDescriptorPool, nullptr);
+  vkDestroyDescriptorPool(renderData->rdVkbDevice.device, renderData->rdImguiDescriptorPool, nullptr);
   ImGui::DestroyContext();
 }

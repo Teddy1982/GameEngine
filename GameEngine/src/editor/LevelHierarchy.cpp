@@ -80,7 +80,7 @@ void LevelHierarchy::createFrame() {
         inspectorWindow.setData(object.name, object.fileType);
 
         if (modInstCamData) {
-            modInstCamData->micSelectedInstance =
+            modInstCamData->micSelectedLevel =
                 findLevelIndex(object);
         }
         };

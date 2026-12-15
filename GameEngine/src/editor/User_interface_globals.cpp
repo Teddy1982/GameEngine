@@ -18,3 +18,4 @@ GameObjectHierarchy gameObjectHierarchy;
 InspectorWindow inspectorWindow;
 ProjectWindow projectWindow;
 LevelHierarchy levelHierarchy;
+UserInterface userInterface;

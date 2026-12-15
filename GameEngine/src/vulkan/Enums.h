@@ -101,22 +101,6 @@ enum class animationState : uint8_t {
   transitionToIdleWalkRun
 };
 
-enum class collisionChecks : uint8_t {
-  none = 0,
-  boundingBox,
-  boundingSpheres,
-  boundingcapsules
-};
-
-enum class collisionDebugDraw : uint8_t {
-  none = 0,
-  colliding,
-  selected,
-  editing,
-  capsule,
-  all
-};
-
 enum class graphNodeType : uint8_t {
   none = 0,
   root,
@@ -173,8 +157,8 @@ enum class instanceUpdateType : uint8_t {
 enum class nodeEvent : uint8_t {
   none = 0,
   instanceToInstanceCollision,
-  instanceToEdgeCollision,
-  interaction,
+  // Value 2 was the retired world-edge collision event in saved graphs.
+  interaction = 3,
   instanceToLevelCollision,
   navTargetReached,
   NUM

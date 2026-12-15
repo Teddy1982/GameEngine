@@ -64,6 +64,12 @@
     <Filter Include="Headerdateien\level">
       <UniqueIdentifier>{bee15879-26fa-434a-9eb5-6a2e1cc53ba6}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Headerdateien\physics">
+      <UniqueIdentifier>{ddf33783-f4be-47d2-a483-286fb24ee3aa}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Quelldateien\physics">
+      <UniqueIdentifier>{bebaa8c4-d9fd-485c-8043-dea3815240df}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\editor\Enums.h">
@@ -139,6 +145,12 @@
       <Filter>Headerdateien\model</Filter>
     </ClInclude>
     <ClInclude Include="src\model\AssimpBone.h">
+      <Filter>Headerdateien\model</Filter>
+    </ClInclude>
+    <ClInclude Include="src\model\PhysXWorld.h">
+      <Filter>Headerdateien\model</Filter>
+    </ClInclude>
+    <ClInclude Include="src\model\PhysXSettings.h">
       <Filter>Headerdateien\model</Filter>
     </ClInclude>
     <ClInclude Include="src\model\AssimpInstance.h">
@@ -318,10 +330,10 @@
     <ClInclude Include="src\tools\Controls.h">
       <Filter>Headerdateien\tools</Filter>
     </ClInclude>
-    <ClInclude Include="src\tools\WallSlideSolver.h">
-      <Filter>Headerdateien\tools</Filter>
-    </ClInclude>
     <ClInclude Include="src\model\CapsuleModel.h">
+      <Filter>Headerdateien\model</Filter>
+    </ClInclude>
+    <ClInclude Include="src\model\PhysXBoundaryModel.h">
       <Filter>Headerdateien\model</Filter>
     </ClInclude>
     <ClInclude Include="src\level\Level.h">
@@ -329,6 +341,9 @@
     </ClInclude>
     <ClInclude Include="src\editor\LevelHierarchy.h">
       <Filter>Headerdateien\editor</Filter>
+    </ClInclude>
+    <ClInclude Include="src\physics\PhysicsEngine.h">
+      <Filter>Headerdateien\physics</Filter>
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
@@ -432,6 +447,9 @@
       <Filter>Quelldateien\model</Filter>
     </ClCompile>
     <ClCompile Include="src\model\AssimpBone.cpp">
+      <Filter>Quelldateien\model</Filter>
+    </ClCompile>
+    <ClCompile Include="src\model\PhysXWorld.cpp">
       <Filter>Quelldateien\model</Filter>
     </ClCompile>
     <ClCompile Include="src\model\AssimpInstance.cpp">
@@ -584,8 +602,14 @@
     <ClCompile Include="src\model\CapsuleModel.cpp">
       <Filter>Quelldateien\model</Filter>
     </ClCompile>
+    <ClCompile Include="src\model\PhysXBoundaryModel.cpp">
+      <Filter>Quelldateien\model</Filter>
+    </ClCompile>
     <ClCompile Include="src\editor\LevelHierarchy.cpp">
       <Filter>Quelldateien\editor</Filter>
+    </ClCompile>
+    <ClCompile Include="src\physics\PhysicsEngine.cpp">
+      <Filter>Quelldateien\physics</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
@@ -599,9 +623,6 @@
       <Filter>shader</Filter>
     </None>
     <None Include="shader\assimp_groundmesh.vert.spv">
-      <Filter>shader</Filter>
-    </None>
-    <None Include="shader\assimp_instance_bounding_spheres.comp.spv">
       <Filter>shader</Filter>
     </None>
     <None Include="shader\assimp_instance_headmove_transform.comp.spv">
@@ -664,12 +685,6 @@
     <None Include="shader\skybox.vert.spv">
       <Filter>shader</Filter>
     </None>
-    <None Include="shader\sphere_instance.frag.spv">
-      <Filter>shader</Filter>
-    </None>
-    <None Include="shader\sphere_instance.vert.spv">
-      <Filter>shader</Filter>
-    </None>
     <None Include="shader\assimp_skinning.vert">
       <Filter>shader</Filter>
     </None>
@@ -682,19 +697,10 @@
     <None Include="shader\line.vert">
       <Filter>shader</Filter>
     </None>
-    <None Include="shader\assimp_instance_bounding_spheres.comp">
-      <Filter>shader</Filter>
-    </None>
     <None Include="shader\assimp_instance_headmove_transform.comp">
       <Filter>shader</Filter>
     </None>
     <None Include="shader\line.frag">
-      <Filter>shader</Filter>
-    </None>
-    <None Include="shader\sphere_instance.frag">
-      <Filter>shader</Filter>
-    </None>
-    <None Include="shader\sphere_instance.vert">
       <Filter>shader</Filter>
     </None>
   </ItemGroup>

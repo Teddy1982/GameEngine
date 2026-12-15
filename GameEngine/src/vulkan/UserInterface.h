@@ -22,29 +22,23 @@
 
 class UserInterface {
   public:
-      void setModelInstanceCamData(ModelInstanceCamData& data) {
-          modInstCamData = &data;
-      }
-
-      void setSkyboxTexture(VkTextureData& data) {
-          skyboxTexture = &data;
-      }
-
-    bool init(VkRenderData& renderData);
+    bool init(VkRenderData& renderData, ModelInstanceCamData& modInstCamData, VkTextureData& skyBoxTexture);
     void hideMouse(bool hide);
 
-    void createFrame(VkRenderData& renderData);
-    void createSettingsWindow(VkRenderData& renderData, ModelInstanceCamData& modInstCamData);
-    void createPositionsWindow(VkRenderData& renderData, ModelInstanceCamData& modInstCamData);
-    void createFrameLevel(VkRenderData& renderData, ModelInstanceCamData& modInstCamData);
+    void createFrame();
+    void createSettingsWindow();
+    void createPositionsWindow();
+    void createFrameLevel();
     void resetPositionWindowOctreeView();
-    void createStatusBar(VkRenderData &renderData, ModelInstanceCamData &modInstCamData);
+    void createStatusBar();
 
-    void render(VkRenderData& renderData);
-    void cleanup(VkRenderData& renderData);
+    void render();
+    void cleanup();
 
     ImVec2 thinkingWindowPos;
     bool mHideEditor = false;
+
+    VkRenderData* renderData;
 
 private:
     VkLineMesh mOctreeLines{};

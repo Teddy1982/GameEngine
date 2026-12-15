@@ -148,26 +148,6 @@ namespace YAML {
     }
   };
 
-  /* read and write collisionChecks */
-  template<>
-  struct convert<collisionChecks> {
-    static Node encode(const collisionChecks& rhs) {
-      Node node;
-      node = static_cast<int>(rhs);
-      return node;
-    }
-
-    static bool decode(const Node& node, collisionChecks& rhs) {
-      try {
-        rhs = static_cast<collisionChecks>(node.as<int>());
-      } catch (...) {
-        Logger::log(1, "%s warning: could not parse collision checks, using default 'none'\n", __FUNCTION__);
-        rhs = collisionChecks::none;
-      }
-      return true;
-    }
-  };
-
   /* read and write graphNodeType */
   template<>
   struct convert<graphNodeType> {
@@ -579,6 +559,55 @@ namespace YAML {
     }
   };
 
+  inline Node encodePhysXModelSettings(const ModelSettings& settings) {
+    Node node;
+    node["body"] = static_cast<int>(settings.isPhysX.type);
+    node["enabled"] = settings.isPhysX.enabled;
+    node["collide-with-level"] = settings.isPhysX.collideWithLevel;
+    node["collider"] = settings.isPhysX.collider == PhysicsCollider::box ? "box" : "capsule";
+    const auto role = settings.isPhysX.role;
+    node["shape-role"] = role == PhysicsShapeRole::trigger ? "trigger" :
+        role == PhysicsShapeRole::sceneQuery ? "scene-query" : "simulation";
+    node["box-min"] = settings.mManualAabbMinPhysX;
+    node["box-max"] = settings.mManualAabbMaxPhysX;
+    node["sphere"] = settings.BoundingSphereAdjustmentPhysX;
+    node["capsule-dimensions"] = settings.mCapsuleDimensionsPhysX;
+    node["capsule-offset"] = settings.mCapsuleOffsetPhysX;
+    node["capsule-segments"] = settings.mCapsuleSegmentsPhysX;
+    node["mass"] = settings.massPhysX;
+    node["hit-zones"] = settings.msPhysXHitZones;
+    return node;
+  }
+
+  inline void decodePhysXModelSettings(const Node& node, ModelSettings& settings) {
+    if (!node || !node.IsMap()) {
+      return;
+    }
+    const int body = node["body"].as<int>(0);
+    if (body >= 0 && body <= static_cast<int>(PhysicsBodyType::kinematicBody)) {
+      settings.isPhysX.type = static_cast<PhysicsBodyType>(body);
+    }
+    settings.isPhysX.enabled = node["enabled"].as<bool>(true);
+    settings.isPhysX.collideWithLevel = node["collide-with-level"].as<bool>(true);
+    settings.isPhysX.collider = node["collider"].as<std::string>("capsule") == "box" ?
+        PhysicsCollider::box : PhysicsCollider::capsule;
+    const auto role = node["shape-role"].as<std::string>("simulation");
+    settings.isPhysX.role = role == "trigger" ? PhysicsShapeRole::trigger :
+        role == "scene-query" ? PhysicsShapeRole::sceneQuery : PhysicsShapeRole::simulation;
+    const auto offset = node["offset"].as<glm::vec3>(glm::vec3(0.0f));
+    const auto extents = node["half-extents"].as<glm::vec3>(glm::vec3(0.5f));
+    const float radius = node["radius"].as<float>(0.5f);
+    const float halfHeight = node["half-height"].as<float>(0.5f);
+    settings.mManualAabbMinPhysX = node["box-min"].as<glm::vec3>(offset - extents);
+    settings.mManualAabbMaxPhysX = node["box-max"].as<glm::vec3>(offset + extents);
+    settings.BoundingSphereAdjustmentPhysX = node["sphere"].as<glm::vec4>(glm::vec4(offset, radius));
+    settings.mCapsuleDimensionsPhysX = node["capsule-dimensions"].as<glm::vec2>(glm::vec2(radius, 2.0f * halfHeight));
+    settings.mCapsuleOffsetPhysX = node["capsule-offset"].as<glm::vec3>(offset);
+    settings.mCapsuleSegmentsPhysX = node["capsule-segments"].as<glm::vec2>(settings.mCapsuleSegmentsPhysX);
+    settings.massPhysX = node["mass"].as<float>(settings.massPhysX);
+    settings.msPhysXHitZones = node["hit-zones"].as<std::vector<glm::vec4>>(std::vector<glm::vec4>{});
+  }
+
   /* read and write ModelSettings */
   template<>
   struct convert<ModelSettings> {
@@ -600,12 +629,7 @@ namespace YAML {
         clips[state.first] = state.second;
       }
       node["forward-speed-factor"] = rhs.msForwardSpeedFactor;
-      node["bounding-sphere-adjustment"] = rhs.msBoundingSphereAdjustments;
-      node["aabb-min"] = rhs.mManualAabbMin;
-      node["aabb-max"] = rhs.mManualAabbMax;
-      node["capsule-dimensions"] = rhs.mCapsuleDimensions;
-      node["capsule-offset"] = rhs.mCapsuleOffset;
-      node["capsule-segments"] = rhs.mCapsuleSegments;
+      node["physx"] = encodePhysXModelSettings(rhs);
       clips = node["head-movement-mappings"];
       for (const auto& state : rhs.msHeadMoveClipMappings) {
         clips[state.first] = state.second;
@@ -615,6 +639,7 @@ namespace YAML {
 
     static bool decode(const Node& node, ModelSettings& rhs) {
       ModelSettings defaultSettings{};
+      decodePhysXModelSettings(node["physx"], rhs);
       try {
         rhs.msModelFilenamePath = node["model-file"].as<std::string>();
         rhs.msModelFilename = node["model-name"].as<std::string>();
@@ -655,17 +680,6 @@ namespace YAML {
         } catch (...) {
           Logger::log(1, "%s warning: could not parse allowed clip order of model '%s', using empty defaults'\n", __FUNCTION__, rhs.msModelFilename.c_str());
           rhs.msAllowedStateOrder = defaultSettings.msAllowedStateOrder;
-        }
-      }
-      if (Node clipNode = node["bounding-sphere-adjustments"]) {
-        try {
-          for (size_t i = 0; i < clipNode.size(); ++i) {
-            glm::vec4 entry = clipNode[i].as<glm::vec4>();
-            rhs.msBoundingSphereAdjustments.emplace_back(entry);
-          }
-        } catch (...) {
-          Logger::log(1, "%s warning: could not parse bounding sphere adjustment of model '%s', using empty defaults'\n", __FUNCTION__, rhs.msModelFilename.c_str());
-          rhs.msBoundingSphereAdjustments = defaultSettings.msBoundingSphereAdjustments;
         }
       }
       if (Node clipNode = node["forward-speed-factor"]) {
@@ -720,51 +734,6 @@ namespace YAML {
           Logger::log(1, "%s warning: could not parse nav target status of model '%s', disabling\n", __FUNCTION__, rhs.msModelFilename.c_str());
           rhs.msUseAsNavigationTarget = false;
         }
-      }
-      rhs.mManualAabbMin = defaultSettings.mManualAabbMin;
-      rhs.mManualAabbMax = defaultSettings.mManualAabbMax;
-      try {
-          if (node["aabb-min"]) {
-              rhs.mManualAabbMin = node["aabb-min"].as<glm::vec3>();
-          }
-          if (node["aabb-max"]) {
-              rhs.mManualAabbMax = node["aabb-max"].as<glm::vec3>();
-          }
-      }
-      catch (const YAML::Exception& e) {
-          Logger::log(
-              1,
-              "%s warning: could not parse AABB settings of model '%s': %s\n",
-              __FUNCTION__, rhs.msModelFilename.c_str(), e.what()
-          );
-
-          rhs.mManualAabbMin = defaultSettings.mManualAabbMin;
-          rhs.mManualAabbMax = defaultSettings.mManualAabbMax;
-      }
-      rhs.mCapsuleDimensions = defaultSettings.mCapsuleDimensions;
-      rhs.mCapsuleOffset = defaultSettings.mCapsuleOffset;
-      rhs.mCapsuleSegments = defaultSettings.mCapsuleSegments;
-      try {
-          if (node["capsule-dimensions"]) {
-              rhs.mCapsuleDimensions = node["capsule-dimensions"].as<glm::vec2>();
-          }
-          if (node["capsule-offset"]) {
-              rhs.mCapsuleOffset = node["capsule-offset"].as<glm::vec3>();
-          }
-          if (node["capsule-segments"]) {
-              rhs.mCapsuleSegments = node["capsule-segments"].as<glm::vec2>();
-          }
-      }
-      catch (const YAML::Exception& e) {
-          Logger::log(
-              1,
-              "%s warning: could not parse Capsule settings of model '%s': %s\n",
-              __FUNCTION__, rhs.msModelFilename.c_str(), e.what()
-          );
-
-          rhs.mCapsuleDimensions = defaultSettings.mCapsuleDimensions;
-          rhs.mCapsuleOffset = defaultSettings.mCapsuleOffset;
-          rhs.mCapsuleSegments = defaultSettings.mCapsuleSegments;
       }
       return true;
     }

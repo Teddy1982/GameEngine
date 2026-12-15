@@ -69,11 +69,11 @@ public:
     std::vector<float> mUiDrawValues{};
     int mNumUiDrawValues = 90;
 
-    std::vector<float> mCollisionDebugDrawValues{};
-    int mNumCollisionDebugDrawValues = 90;
+    std::vector<float> mPhysXPreviewValues{};
+    int mNumPhysXPreviewValues = 90;
 
-    std::vector<float> mCollisionCheckValues{};
-    int mNumCollisionCheckValues = 90;
+    std::vector<float> mPhysXStepValues{};
+    int mNumPhysXStepValues = 90;
 
     std::vector<float> mNumCollisionsValues{};
     int mNumNumCollisionValues = 90;
@@ -87,8 +87,6 @@ public:
     std::vector<float> mFaceAnimValues{};
     int mNumFaceAnimValues = 90;
 
-    std::vector<float> mLevelCollisionCheckValues{};
-    int mNumLevelCollisionCheckValues = 90;
 
     std::vector<float> mIKValues{};
     int mNumIKValues = 90;
@@ -110,13 +108,12 @@ public:
     int mMatrixDownloadOffset = 0;
     int mUiGenOffset = 0;
     int mUiDrawOffset = 0;
-    int mCollisionDebugDrawOffset = 0;
-    int mCollisionCheckOffset = 0;
+    int mPhysXPreviewOffset = 0;
+    int mPhysXStepOffset = 0;
     int mNumCollisionOffset = 0;
     int mBehaviorManagerOffset = 0;
     int mInteractionOffset = 0;
     int mFaceAnimOffset = 0;
-    int mLevelCollisionOffset = 0;
     int mIkOffset = 0;
     int mLevelGroundNeighborOffset = 0;
     int mPathFindingOffset = 0;

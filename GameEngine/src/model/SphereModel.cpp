@@ -83,6 +83,6 @@ void SphereModel::init() {
     mVertexData.vertices.emplace_back(constructionVertexData.at(mVertDiv - 2).at((j + 1) % mHorDiv), mColor);
   }
 
-  Logger::log(1, "%s: SphereModel - loaded %d vertices\n", __FUNCTION__, mVertexData.vertices.size());
+  Logger::log(3, "%s: SphereModel - loaded %zu vertices\n", __FUNCTION__, mVertexData.vertices.size());
 }
 

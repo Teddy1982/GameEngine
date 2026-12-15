@@ -47,12 +47,6 @@ YAML::Emitter& operator<<(YAML::Emitter& out, const std::pair<int, int> data) {
   return out;
 }
 
-YAML::Emitter& operator<<(YAML::Emitter& out, const collisionChecks& checkCollisions) {
-  out << YAML::Flow;
-  out << static_cast<int>(checkCollisions);
-  return out;
-}
-
 YAML::Emitter& operator<<(YAML::Emitter& out, const graphNodeType& nodeType) {
   out << YAML::Flow;
   out << static_cast<int>(nodeType);
@@ -198,6 +192,7 @@ YAML::Emitter& operator<<(YAML::Emitter& out, const ModelSettings& settings) {
   out << YAML::Value << settings.msModelFilenamePath;
   out << YAML::Key << "is-nav-target";
   out << YAML::Value << settings.msUseAsNavigationTarget;
+  out << YAML::Key << "physx" << YAML::Value << YAML::encodePhysXModelSettings(settings);
   if (!settings.msIWRBlendings.empty()) {
     out << YAML::Key << "idle-walk-run-clips";
     out << YAML::Value;
@@ -231,15 +226,6 @@ YAML::Emitter& operator<<(YAML::Emitter& out, const ModelSettings& settings) {
       out << YAML::Key << setting.first;
       out << YAML::Value << setting.second;
       out << YAML::EndMap;
-    }
-    out << YAML::EndSeq;
-  }
-  if (!settings.msBoundingSphereAdjustments.empty()) {
-    out << YAML::Key << "bounding-sphere-adjustments";
-    out << YAML::Value;
-    out << YAML::BeginSeq;
-    for (auto& setting : settings.msBoundingSphereAdjustments) {
-      out << YAML::Key << setting;
     }
     out << YAML::EndSeq;
   }
@@ -279,20 +265,6 @@ YAML::Emitter& operator<<(YAML::Emitter& out, const ModelSettings& settings) {
     }
     out << YAML::EndSeq;
 
-  }
-  if (settings.mManualAabbMin != glm::vec3(0.0f, 0.0f, 0.0f) || settings.mManualAabbMax != glm::vec3(0.0f, 0.0f, 0.0f)) {
-      out << YAML::Key << "aabb-min";
-      out << YAML::Value << settings.mManualAabbMin;
-      out << YAML::Key << "aabb-max";
-      out << YAML::Value << settings.mManualAabbMax;
-  }
-  if (settings.mCapsuleDimensions != glm::vec2(0.0f, 0.0f)) {
-      out << YAML::Key << "capsule-dimensions";
-      out << YAML::Value << settings.mCapsuleDimensions;
-      out << YAML::Key << "capsule-offset";
-      out << YAML::Value << settings.mCapsuleOffset;
-      out << YAML::Key << "capsule-segments";
-      out << YAML::Value << settings.mCapsuleSegments;
   }
   return out;
 }
@@ -412,6 +384,18 @@ std::vector<ModelSettings> YamlParser::getModelConfigs() {
   for (size_t i = 0; i < modelsNode.size(); ++i) {
     try {
       settings = modelsNode[i].as<ModelSettings>();
+      if (!modelsNode[i]["physx"]) {
+        const auto instances = mYamlNode["instances"];
+        if (instances && instances.IsSequence()) {
+          for (const auto& instance : instances) {
+            const auto name = instance["model-file"].as<std::string>("");
+            if ((name == settings.msModelFilename || name == settings.msModelFilenamePath) && instance["physx"]) {
+              YAML::decodePhysXModelSettings(instance["physx"], settings);
+              break;
+            }
+          }
+        }
+      }
     } catch (const YAML::Exception& e) {
       Logger::log(1, "%s error: could not parse file '%s' (%s)\n", __FUNCTION__, mYamlFileName.c_str(), e.what());
       return std::vector<ModelSettings>{};
@@ -702,28 +686,6 @@ float YamlParser::getCameraAzimuth() {
   }
 
   return cameraAzimuthh;
-}
-
-collisionChecks YamlParser::getCollisionChecksEnabled() {
-  collisionChecks collisionValue = collisionChecks::none;
-  if (!hasKey("settings")) {
-    Logger::log(1, "%s error: no settings found in config file '%s'\n", __FUNCTION__, mYamlFileName.c_str());
-    return collisionValue;
-  }
-
-  YAML::Node settingsNode = mYamlNode["settings"];
-  try {
-    for(auto it = settingsNode.begin(); it != settingsNode.end(); ++it) {
-      if (it->first.as<std::string>() == "collision-enabled") {
-        collisionValue = it->second.as<collisionChecks>();
-      }
-    }
-  } catch (...) {
-    Logger::log(1, "%s error: could not parse file '%s'\n", __FUNCTION__, mYamlFileName.c_str());
-    return collisionValue;
-  }
-
-  return collisionValue;
 }
 
 bool YamlParser::getInteractionEnabled() {
@@ -1180,8 +1142,6 @@ bool YamlParser::createConfigFile(VkRenderData renderData, ModelInstanceCamData 
   mYamlEmit << YAML::Value << modInstCamData.micSelectedLevel;
   mYamlEmit << YAML::Key << "highlight-selection";
   mYamlEmit << YAML::Value << renderData.rdHighlightSelectedInstance;
-  mYamlEmit << YAML::Key << "collision-enabled";
-  mYamlEmit << YAML::Value << renderData.rdCheckCollisions;
   mYamlEmit << YAML::Key << "interaction-enabled";
   mYamlEmit << YAML::Value << renderData.rdInteraction;
   mYamlEmit << YAML::Key << "interaction-min-range";
@@ -1191,7 +1151,7 @@ bool YamlParser::createConfigFile(VkRenderData renderData, ModelInstanceCamData 
   mYamlEmit << YAML::Key << "interaction-fov";
   mYamlEmit << YAML::Value << renderData.rdInteractionFOV;
   mYamlEmit << YAML::Key << "gravity-enabled";
-  mYamlEmit << YAML::Value << renderData.rdEnableSimpleGravity;
+  mYamlEmit << YAML::Value << renderData.rdEnablePhysXGravity;
   mYamlEmit << YAML::Key << "level-collision-ground-slope";
   mYamlEmit << YAML::Value << renderData.rdMaxLevelGroundSlopeAngle;
   mYamlEmit << YAML::Key << "level-collision-max-stairstep-height";

@@ -57,15 +57,9 @@ class AssimpModel {
 
     VkDescriptorSet& getTransformDescriptorSet();
     VkDescriptorSet& getMatrixMultDescriptorSet();
-    VkDescriptorSet& getMatrixMultEmptyOffsetDescriptorSet();
-    VkDescriptorSet& getBoundingSphereDescriptorSet();
 
-    void updateBoundingSphereAdjustments(VkRenderData &renderData);
-
-    void setAABBLookup(std::vector<std::vector<AABB>> lookupData);
-    AABB getAABB(InstanceSettings instSettings);
-    AABB getAnimatedAABB(InstanceSettings instSettings);
-    AABB getNonAnimatedAABB(InstanceSettings instSettings);
+    // Mesh bounds for editor drawing and spatial queries; not a collider.
+    AABB getVisualBounds(const glm::mat4& worldTransform) const;
 
     bool hasAnimMeshes();
     unsigned int getAnimMeshVertexSize();
@@ -80,15 +74,17 @@ class AssimpModel {
     void setAsNavigationTarget(bool value);
     bool isNavigationTarget();
 
-    void setManualAABB(const glm::vec3& minPos, const glm::vec3& maxPos);
+    const PhysXSettings& getPhysXSettings() const { return mModelSettings.isPhysX; }
 
-    void setCapsuleDimensions(glm::vec2 dimensions);
-    void setCapsuleOffset(glm::vec3 offset);
-    void setCapsuleSegments(glm::ivec2 segments);
+    void setManualAABBPhysX(const glm::vec3& minPos, const glm::vec3& maxPos);
 
-    glm::vec2 getCapsuleDimensions();
-    glm::vec3 getCapsuleOffset();
-    glm::ivec2 getCapsuleSegments();
+    void setCapsuleDimensionsPhysX(glm::vec2 dimensions);
+    void setCapsuleOffsetPhysX(glm::vec3 offset);
+    void setCapsuleSegmentsPhysX(glm::ivec2 segments);
+
+    glm::vec2 getCapsuleDimensionsPhysX();
+    glm::vec3 getCapsuleOffsetPhysX();
+    glm::ivec2 getCapsuleSegmentsPhysX();
 
     void cleanup(VkRenderData &renderData);
 
@@ -113,6 +109,8 @@ private:
     std::vector<std::shared_ptr<AssimpNode>> mNodeList{};
 
     std::vector<VkMesh> mModelMeshes{};
+    glm::vec3 mVisualBoundsMin{0.0f};
+    glm::vec3 mVisualBoundsMax{0.0f};
 
     std::vector<std::shared_ptr<AssimpBone>> mBoneList;
     std::vector<std::string> mBoneNameList{};
@@ -129,12 +127,10 @@ private:
     std::vector<int32_t> mBoneParentIndexList{};
 
     VkShaderStorageBufferData mShaderBoneMatrixOffsetBuffer{};
-    VkShaderStorageBufferData mEmptyBoneOffsetBuffer{};
     VkShaderStorageBufferData mInverseBoneMatrixOffsetBuffer{};
     VkShaderStorageBufferData mAnimLookupBuffer{};
 
     /* per-model-and-node adjustments for the spheres */
-    VkShaderStorageBufferData mBoundingSphereAdjustmentBuffer{};
 
     // map textures to external or internal texture names
     std::unordered_map<std::string, VkTextureData> mTextures{};
@@ -145,17 +141,12 @@ private:
 
     ModelSettings mModelSettings{};
 
-    std::vector<std::vector<AABB>> mAabbLookups{};
-
     unsigned int mNumAnimatedMeshes = 0;
     unsigned int mAnimatedMeshVertexSize = 0;
     VkShaderStorageBufferData mAnimMeshVerticesBuffer{};
 
     VkDescriptorSet mTransformPerModelDescriptorSet = VK_NULL_HANDLE;
     VkDescriptorSet mMatrixMultPerModelDescriptorSet = VK_NULL_HANDLE;
-    VkDescriptorSet mMatrixMultPerModelEmptyOffsetDescriptorSet = VK_NULL_HANDLE;
-    VkDescriptorSet mBoundingSphereAdjustmentPerModelDescriptorSet = VK_NULL_HANDLE;
-    void updateBoundingSphereDescriptorSet(VkRenderData &renderData);
 
     VkDescriptorSet mMorphAnimPerModelDescriptorSet = VK_NULL_HANDLE;
 };
