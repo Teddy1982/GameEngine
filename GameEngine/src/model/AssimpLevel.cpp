@@ -140,7 +140,13 @@ void AssimpLevel::processNode(VkRenderData &renderData, std::shared_ptr<AssimpNo
       mesh.processMesh(renderData, modelMesh, scene, assetDirectory, mTextures);
       VkMesh vertexMesh = mesh.getMesh();
 
-      mLevelMeshes.emplace_back(vertexMesh);
+      mLevelMeshes.emplace_back(std::move(vertexMesh));
+      std::string material;
+      if (modelMesh->mMaterialIndex < scene->mNumMaterials) {
+        material = scene->mMaterials[modelMesh->mMaterialIndex]->GetName().C_Str();
+      }
+      if (material.empty()) material = "Material " + std::to_string(modelMesh->mMaterialIndex);
+      mMeshMaterials.emplace_back(std::move(material));
     }
   }
 

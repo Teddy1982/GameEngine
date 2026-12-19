@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <algorithm>
 #include <filesystem>
+#include <iterator>
 #include <set>
 
 #define VMA_IMPLEMENTATION
@@ -36,10 +37,17 @@
 #include "../tools/Tools.h"
 
 #include "../tools/Logger.h"
+#include "../tools/AudioManager.h"
 #include "../editor/User_interface_globals.h"
 
 VkRenderer::VkRenderer(GLFWwindow *window) {
   mRenderData.rdWindow = window;
+}
+
+void VkRenderer::attachAudio(AudioManager& audio) {
+  mModelInstCamData.micAudioManager = &audio;
+  audio.setSoundAssets(mModelInstCamData.micSoundAssets);
+  audio.setSurfaceLookup([this](int face) { return audioSurfaceAt(face); });
 }
 
 bool VkRenderer::init(unsigned int width, unsigned int height) {
@@ -378,6 +386,9 @@ bool VkRenderer::loadConfigFile(std::string configFileName) {
   /* we delete all models and instances at this point, the requesting dialog has been confirmed */
   removeAllModelsAndInstances();
 
+  mModelInstCamData.micSoundAssets = parser.getSoundAssets();
+  if (auto* audio = mModelInstCamData.micAudioManager) audio->setSoundAssets(mModelInstCamData.micSoundAssets);
+
   /* reset octree display */
   userInterface.resetPositionWindowOctreeView();
 
@@ -664,6 +675,8 @@ void VkRenderer::undoLastOperation() {
     mModelInstCamData.micSelectedInstance = 0;
   }
 
+  gameObjectHierarchy.restoreModelObjects();
+
   /* if we made all changes undone, the config is no longer dirty */
   if (mModelInstCamData.micSettingsContainer->getUndoSize() == 0) {
     setConfigDirtyFlag(false);
@@ -684,6 +697,8 @@ void VkRenderer::redoLastOperation() {
   } else {
     mModelInstCamData.micSelectedInstance = 0;
   }
+
+  gameObjectHierarchy.restoreModelObjects();
 
   /* if any changes have been re-done, the config is dirty */
   if (mModelInstCamData.micSettingsContainer->getUndoSize() > 0) {
@@ -733,6 +748,12 @@ void VkRenderer::clearUndoRedoStacks() {
 }
 
 void VkRenderer::removeAllModelsAndInstances() {
+  mModelInstCamData.micSoundAssets.clear();
+  mAudioFaceMaterials.clear();
+  if (auto* audio = mModelInstCamData.micAudioManager) {
+    audio->clearScene();
+    audio->setSoundAssets({});
+  }
   mPhysX.clear();
   mPhysX.setLevelGeometry({}, {});
   mModelInstCamData.micSelectedInstance = 0;
@@ -2455,7 +2476,8 @@ bool VkRenderer::createVertexBuffers() {
   }
 
 #ifdef GAMEENGINE_PHYSX
-  if (!VertexBuffer::init(mRenderData, mPhysXBoundaryVertexBuffer, 1024) ||
+  if (!VertexBuffer::init(mRenderData, mAudioPreviewBuffer, 1024) ||
+      !VertexBuffer::init(mRenderData, mPhysXBoundaryVertexBuffer, 1024) ||
       !VertexBuffer::init(mRenderData, mPhysXContactTriangleVertexBuffer, 1024)) {
     return false;
   }
@@ -2987,65 +3009,45 @@ bool VkRenderer::addModel(std::string modelFileName, bool addInitialInstance, bo
 
 void VkRenderer::addExistingModel(std::shared_ptr<AssimpModel> model, int indexPos) {
   Logger::log(2, "%s: inserting model %s on pos %i\n", __FUNCTION__, model->getModelFileName().c_str(), indexPos);
+  mModelInstCamData.micPendingDeleteAssimpModels.erase(model);
   mModelInstCamData.micModelList.insert(mModelInstCamData.micModelList.begin() + indexPos, model);
 }
 
 void VkRenderer::deleteModel(std::string modelFileName, bool withUndo) {
-  std::string shortModelFileName = std::filesystem::path(modelFileName).filename().generic_string();
+  auto& models = mModelInstCamData.micModelList;
+  const auto model = getModel(modelFileName);
+  const auto modelIndex = std::find(models.begin(), models.end(), model);
+  if (!model || modelIndex == models.end() || modelIndex == models.begin()) return;
 
-  int prevSelectedModelId = mModelInstCamData.micSelectedModel;
-  int prevSelectedInstanceId = mModelInstCamData.micSelectedInstance;
-
-  mModelInstCamData.micAssimpInstances.erase(
-    std::remove_if(
-      mModelInstCamData.micAssimpInstances.begin(),
-      mModelInstCamData.micAssimpInstances.end(),
-      [shortModelFileName](std::shared_ptr<AssimpInstance> instance) { return instance->getModel()->getModelFileName() == shortModelFileName; }
-    ), mModelInstCamData.micAssimpInstances.end()
-  );
+  const auto indexPos = static_cast<int>(modelIndex - models.begin());
+  const int prevSelectedModelId = mModelInstCamData.micSelectedModel;
+  const int prevSelectedInstanceId = mModelInstCamData.micSelectedInstance;
+  auto& instances = mModelInstCamData.micAssimpInstances;
+  const auto selectedInstance = prevSelectedInstanceId > 0 && static_cast<size_t>(prevSelectedInstanceId) < instances.size()
+    ? instances[prevSelectedInstanceId] : nullptr;
 
   std::vector<std::shared_ptr<AssimpInstance>> deletedInstances;
-  std::shared_ptr<AssimpModel> model = getModel(modelFileName);
+  const auto belongsToModel = [&model](const auto& instance) { return instance && instance->getModel() == model; };
+  std::copy_if(instances.begin(), instances.end(), std::back_inserter(deletedInstances), belongsToModel);
+  std::erase_if(instances, belongsToModel);
 
-  auto modelIndex = std::find_if(mModelInstCamData.micModelList.begin(), mModelInstCamData.micModelList.end(),
-    [modelFileName](std::shared_ptr<AssimpModel> model) { return model->getModelFileName() == modelFileName; }
-  );
-
-  size_t indexPos = mModelInstCamData.micModelList.size() - 1;
-  if (modelIndex != mModelInstCamData.micModelList.end()) {
-    indexPos = modelIndex - mModelInstCamData.micModelList.begin();
+  auto& instancesPerModel = mModelInstCamData.micAssimpInstancesPerModel;
+  if (const auto group = instancesPerModel.find(model->getModelFileName()); group != instancesPerModel.end()) {
+    std::erase_if(group->second, belongsToModel);
+    if (group->second.empty()) instancesPerModel.erase(group);
   }
-
-  if (mModelInstCamData.micAssimpInstancesPerModel.count(shortModelFileName) > 0) {
-    deletedInstances.swap(mModelInstCamData.micAssimpInstancesPerModel[shortModelFileName]);
-  }
-
-  if (model && (model->getTriangleCount() > 0)) {
+  if (model->getTriangleCount() > 0) {
     mModelInstCamData.micPendingDeleteAssimpModels.insert(model);
   }
+  models.erase(modelIndex);
+  gameObjectHierarchy.removeModelObjects(model);
 
-  mModelInstCamData.micModelList.erase(
-    std::remove_if(
-      mModelInstCamData.micModelList.begin(),
-      mModelInstCamData.micModelList.end(),
-      [modelFileName](std::shared_ptr<AssimpModel> model) {
-        return model->getModelFileName() == modelFileName; }
-    )
-  );
-
-  /* decrement selected model index to point to model that is in list before the deleted one */
-  if (mModelInstCamData.micSelectedModel > 1) {
-    mModelInstCamData.micSelectedModel -= 1;
+  if (prevSelectedModelId >= indexPos) {
+    mModelInstCamData.micSelectedModel = std::max(models.size() > 1 ? 1 : 0, prevSelectedModelId - 1);
   }
-
-  /* reset model instance to first instance */
-  if (mModelInstCamData.micAssimpInstances.size() > 1) {
-    mModelInstCamData.micSelectedInstance = 1;
-  }
-
-  /* if we have only the null instance left, disable selection */
-  if (mModelInstCamData.micAssimpInstances.size() == 1) {
-    mModelInstCamData.micSelectedInstance = 0;
+  const auto selected = std::find(instances.begin(), instances.end(), selectedInstance);
+  mModelInstCamData.micSelectedInstance = selected == instances.end() ? 0 : static_cast<int>(selected - instances.begin());
+  if (mModelInstCamData.micSelectedInstance == 0) {
     mRenderData.rdHighlightSelectedInstance = false;
   }
 
@@ -3576,6 +3578,7 @@ void VkRenderer::generateLevelAABB() {
 
 void VkRenderer::generateLevelPhysicsAndNavigation() {
   mTriangleOctree->clear();
+  mAudioFaceMaterials.clear();
 #ifdef GAMEENGINE_PHYSX
   std::vector<glm::vec3> physicsVertices;
   std::vector<std::uint32_t> physicsIndices;
@@ -3587,11 +3590,12 @@ void VkRenderer::generateLevelPhysicsAndNavigation() {
       continue;
     }
     Logger::log(1, "%s: generating PhysX and navigation data for level '%s'\n", __FUNCTION__, level->getLevelFileName().c_str());
-    std::vector<VkMesh> levelMeshes = level->getLevelMeshes();
+    const auto& levelMeshes = level->getLevelMeshes();
     glm::mat4 transformMat = level->getWorldTransformMatrix();
     glm::mat3 normalMat = level->getNormalTransformMatrix();
 
-    for (const auto& mesh : levelMeshes) {
+    for (std::size_t meshIndex = 0; meshIndex < levelMeshes.size(); ++meshIndex) {
+      const auto& mesh = levelMeshes[meshIndex];
 #ifdef GAMEENGINE_PHYSX
       const auto firstVertex = static_cast<std::uint32_t>(physicsVertices.size());
       const bool mirrored = glm::determinant(glm::mat3(transformMat)) < 0.0f;
@@ -3603,6 +3607,7 @@ void VkRenderer::generateLevelPhysicsAndNavigation() {
         physicsIndices.push_back(firstVertex + mesh.indices[i + (mirrored ? 2 : 1)]);
         physicsIndices.push_back(firstVertex + mesh.indices[i + (mirrored ? 1 : 2)]);
       }
+      if (mesh.indices.size() >= 3) mAudioFaceMaterials.push_back({physicsIndices.size() / 3, level, level->getMeshMaterial(meshIndex)});
 #endif
       for (int i = 0; i < mesh.indices.size(); i += 3) {
         MeshTriangle tri{};
@@ -3675,7 +3680,7 @@ void VkRenderer::generateLevelWireframe() {
       continue;
     }
     Logger::log(1, "%s: generating wireframe data for level '%s'\n", __FUNCTION__, level->getLevelFileName().c_str());
-    std::vector<VkMesh> levelMeshes = level->getLevelMeshes();
+    const auto& levelMeshes = level->getLevelMeshes();
     glm::mat4 transformMat = level->getWorldTransformMatrix();
     glm::mat3 normalMat = level->getNormalTransformMatrix();
 
@@ -4587,26 +4592,6 @@ void VkRenderer::handleMovementKeys(float deltaTime) {
       }
     }
     currentInstance->setNextInstanceState(nextState);
-
-    /* run and walk soundsteps */
-    if (currentInstance->getAnimState() == animationState::playIdleWalkRun &&
-      mRenderData.rdApplicationMode != appMode::edit &&
-      (camSettings.csCamType == cameraType::firstPerson || camSettings.csCamType == cameraType::thirdPerson) &&
-      cam->getActiveFollowTarget() && currentInstance == cam->getActiveFollowTarget()) {
-      switch (state) {
-        case moveState::run:
-          mModelInstCamData.micPlayRunFootstepCallbackFunction();
-          break;
-        case moveState::walk:
-          mModelInstCamData.micPlayWalkFootstepCallbackFunction();
-          break;
-        default:
-          mModelInstCamData.micStopFootstepCallbackFunction();
-          break;
-      }
-    } else {
-      mModelInstCamData.micStopFootstepCallbackFunction();
-    }
   }
 }
 
@@ -5296,6 +5281,86 @@ void VkRenderer::drawPhysXColliderPreview() {
   vkCmdBindVertexBuffers(command, 0, 1, &mPhysXBoundaryVertexBuffer.buffer, &offset);
   vkCmdDraw(command, static_cast<uint32_t>(mPhysXBoundaryMesh.vertices.size()), 1, 0, 0);
 #endif
+}
+
+const AudioSurface* VkRenderer::audioSurfaceAt(int face) const {
+  if (face < 0) return nullptr;
+  const auto found = std::upper_bound(mAudioFaceMaterials.begin(), mAudioFaceMaterials.end(), static_cast<std::size_t>(face),
+      [](std::size_t triangle, const AudioFaceRange& range) { return triangle < range.endFace; });
+  if (found != mAudioFaceMaterials.end()) {
+    if (const auto level = found->level.lock()) return level->getAudioSurface(found->material);
+  }
+  return nullptr;
+}
+
+void VkRenderer::appendAudioSurfacePreview(VkLineMesh& lines) {
+  const int selected = levelHierarchy.selectedIndex;
+  if (selected < 0 || static_cast<std::size_t>(selected) >= levelHierarchy.levels.size()) return;
+  const auto& level = levelHierarchy.levels[selected].level;
+  if (!level) return;
+  const auto transform = level->getWorldTransformMatrix();
+  const auto& meshes = level->getLevelMeshes();
+  constexpr std::size_t vertexLimit = 300000;
+  for (std::size_t index = 0; index < meshes.size(); ++index) {
+    const auto* surface = level->getAudioSurface(level->getMeshMaterial(index));
+    if (!surface) continue;
+    const auto& mesh = meshes[index];
+    for (std::size_t i = 0; i + 2 < mesh.indices.size() && lines.vertices.size() < vertexLimit; i += 3) {
+      for (std::size_t j = 0; j < 3; ++j) {
+        for (auto k : {j, (j + 1) % 3}) {
+          const auto pos = glm::vec3(transform * glm::vec4(glm::vec3(mesh.vertices[mesh.indices[i + k]].position), 1));
+          lines.vertices.emplace_back(pos, surface->color);
+        }
+      }
+    }
+  }
+}
+
+void VkRenderer::drawAudioPreview() {
+  if (mRenderData.rdApplicationMode != appMode::edit) return;
+  VkLineMesh lines;
+  const int selection = gameObjectHierarchy.selectedIndex;
+  if (mRenderData.rdDrawAudioRanges && selection >= 0 && static_cast<std::size_t>(selection) < gameObjectHierarchy.gameObjects.size()) {
+    const auto& instance = gameObjectHierarchy.gameObjects[selection].instance;
+    if (instance) {
+      for (const auto& [name, source] : instance->getAudioSources()) {
+        if (!source.isSpatial()) continue;
+        const auto center = instance->getWorldPosition() + source.offset;
+        const auto appendRange = [&](float radius, glm::vec3 color) {
+          if (!std::isfinite(radius) || radius <= 0.0f) return;
+          constexpr int segments = 48;
+          for (int axis = 0; axis < 3; ++axis) {
+            for (int i = 0; i < segments; ++i) {
+              for (int end : {i, i + 1}) {
+                const float angle = 6.283185307f * end / segments;
+                auto pos = center;
+                pos[(axis + 1) % 3] += radius * std::cos(angle);
+                pos[(axis + 2) % 3] += radius * std::sin(angle);
+                lines.vertices.emplace_back(pos, color);
+              }
+            }
+          }
+        };
+        const float minimum = std::isfinite(source.minDistance) ? std::clamp(source.minDistance, 0.1f, 9999.0f) : 1.0f;
+        const float maximum = std::isfinite(source.maxDistance) ? std::clamp(source.maxDistance, minimum + 0.1f, 10000.0f) :
+            std::max(minimum + 0.1f, 50.0f);
+        appendRange(minimum, {0.15f, 1.0f, 0.35f});
+        appendRange(maximum, {1.0f, 0.55f, 0.15f});
+      }
+    }
+  }
+  if (mRenderData.rdDrawAudioSurfaces) appendAudioSurfacePreview(lines);
+  const auto count = static_cast<uint32_t>(lines.vertices.size());
+  if (!count || !VertexBuffer::uploadData(mRenderData, mAudioPreviewBuffer, std::move(lines))) return;
+  const auto command = mRenderData.rdLineCommandBuffer;
+  const auto pipeline = mRenderData.rdPhysXOverlayPipeline ? mRenderData.rdPhysXOverlayPipeline : mRenderData.rdLinePipeline;
+  vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+  vkCmdSetLineWidth(command, 1.0f);
+  vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, mRenderData.rdLinePipelineLayout,
+      0, 1, &mRenderData.rdLineDescriptorSet, 0, nullptr);
+  const VkDeviceSize offset = 0;
+  vkCmdBindVertexBuffers(command, 0, 1, &mAudioPreviewBuffer.buffer, &offset);
+  vkCmdDraw(command, count, 1, 0, 0);
 }
 
 bool VkRenderer::draw(float deltaTime) {
@@ -6026,6 +6091,10 @@ bool VkRenderer::draw(float deltaTime) {
 
   mMatrixGenerateTimer.start();
   cam->updateCamera(mRenderData, deltaTime);
+  if (auto* audio = mModelInstCamData.micAudioManager) {
+    audio->updateScene(mModelInstCamData.micAssimpInstances, *cam, mPhysX, deltaTime,
+                       mRenderData.rdApplicationMode == appMode::play);
+  }
 
   const ImVec2 scale = ImGui::GetIO().DisplayFramebufferScale;
 
@@ -6549,6 +6618,7 @@ bool VkRenderer::draw(float deltaTime) {
 
   mPhysXPreviewTimer.start();
   drawPhysXColliderPreview();
+  drawAudioPreview();
   mRenderData.rdPhysXPreviewTime = mPhysXPreviewTimer.stop();
 
   vkCmdEndRenderPass(mRenderData.rdLineCommandBuffer);
@@ -6735,6 +6805,7 @@ void VkRenderer::cleanup() {
 
   VertexBuffer::cleanup(mRenderData, mLineVertexBuffer);
 #ifdef GAMEENGINE_PHYSX
+  VertexBuffer::cleanup(mRenderData, mAudioPreviewBuffer);
   VertexBuffer::cleanup(mRenderData, mPhysXBoundaryVertexBuffer);
   VertexBuffer::cleanup(mRenderData, mPhysXContactTriangleVertexBuffer);
 #endif

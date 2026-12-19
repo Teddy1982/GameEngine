@@ -287,6 +287,8 @@ struct VkRenderData {
   bool rdDrawNeighborTriangles = false;
   bool rdDrawGroundTriangles = false;
   bool rdDrawPhysXContactTriangles = false;
+  bool rdDrawAudioRanges = false;
+  bool rdDrawAudioSurfaces = false;
   bool rdDrawInstancePaths = false;
 
   int rdMusicFadeOutSeconds = 0;

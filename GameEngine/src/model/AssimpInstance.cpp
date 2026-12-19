@@ -1,13 +1,27 @@
 #include "AssimpInstance.h"
 
 #include <algorithm>
-#include <cmath> // atan2
+#include <cmath>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtx/quaternion.hpp>
 
 #include "ModelSettings.h"
 #include "../tools/Logger.h"
+
+namespace {
+glm::vec3 restoreLegacyHeading(glm::vec3 rotation) {
+  // Older PhysX saves could encode an upright turn as [180, y, 180].
+  // Use the equivalent Euler angles whose Y component matches the model's heading.
+  constexpr float tolerance = 0.001f;
+  const float pitch = std::remainder(rotation.x + 180.0f, 360.0f);
+  const float roll = std::remainder(rotation.z + 180.0f, 360.0f);
+  if (std::abs(pitch) < tolerance && std::abs(roll) < tolerance) {
+    return {pitch, std::remainder(180.0f - rotation.y, 360.0f), roll};
+  }
+  return rotation;
+}
+}
 
 AssimpInstance::AssimpInstance(std::shared_ptr<AssimpModel> model, glm::vec3 position, glm::vec3 rotation, float modelScale) : mAssimpModel(model) {
   if (!model) {
@@ -16,7 +30,7 @@ AssimpInstance::AssimpInstance(std::shared_ptr<AssimpModel> model, glm::vec3 pos
   }
   mInstanceSettings.isModelFile = model->getModelFileName();
   mInstanceSettings.isWorldPosition = position;
-  mInstanceSettings.isWorldRotation = rotation;
+  mInstanceSettings.isWorldRotation = restoreLegacyHeading(rotation);
   mInstanceSettings.isScale = modelScale;
 
   /* save model root matrix */
@@ -321,20 +335,19 @@ void AssimpInstance::rotateTo(glm::vec3 targetPos, float deltaTime) {
     return;
   }
 
-  glm::vec3 myRotation = get2DRotationVector();
+  const glm::vec3 toTarget = targetPos - mInstanceSettings.isWorldPosition;
+  if (toTarget.x == 0.0f && toTarget.z == 0.0f) {
+    return;
+  }
 
-  glm::vec3 twoDimWorldPos = glm::vec3(mInstanceSettings.isWorldPosition.x, 0.0f, mInstanceSettings.isWorldPosition.z);
-  glm::vec3 toTarget = glm::normalize(glm::vec3(targetPos.x, 0.0f, targetPos.z) - twoDimWorldPos);
-
-  float angleDiff = glm::degrees(std::acos(glm::dot(myRotation, toTarget)));
-  Logger::log(2, "%s: angle to target is %f degree\n", __FUNCTION__, angleDiff);
+  // A quaternion's Euler Y component is not a signed heading difference.
+  const float targetYaw = glm::degrees(std::atan2(toTarget.x, toTarget.z));
+  const float yawDelta = std::remainder(targetYaw - mInstanceSettings.isWorldRotation.y, 360.0f);
+  Logger::log(2, "%s: angle to target is %f degree\n", __FUNCTION__, std::abs(yawDelta));
 
   /* do not rotate exactly to target, keep some deadzone */
-  if (angleDiff > 6.0f) {
-    glm::quat destRoation = glm::rotation(toTarget, myRotation);
-    glm::vec3 angles = glm::eulerAngles(destRoation);
-
-    rotateInstance(glm::degrees(angles.y) * deltaTime * 2.0f);
+  if (std::abs(yawDelta) > 6.0f) {
+    rotateInstance(-yawDelta * std::clamp(deltaTime * 2.0f, 0.0f, 1.0f));
   }
 }
 
@@ -509,6 +522,7 @@ bool AssimpInstance::getSwapYZAxis() {
 
 void AssimpInstance::setInstanceSettings(InstanceSettings settings) {
   mInstanceSettings = settings;
+  mInstanceSettings.isWorldRotation = restoreLegacyHeading(settings.isWorldRotation);
   updateModelRootMatrix();
 }
 

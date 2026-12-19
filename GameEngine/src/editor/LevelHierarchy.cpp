@@ -101,15 +101,10 @@ void LevelHierarchy::createFrame() {
         if (ImGui::Selectable(
             label.c_str(),
             selectedId == object.id)) {
-            selectedIndex = i;
-        }
-
-        if (isHighlighting && selectedIndex == i) {
+            selectedIndex = static_cast<int>(i);
             selectObject(object);
         }
-        else {
-            modInstCamData->micSelectedLevel = -1;
-        }
+        if (selectedIndex == i) selectedId = object.id;
 
         if (ImGui::BeginDragDropSource()) {
             const std::uint64_t sourceId = object.id;
@@ -263,6 +258,7 @@ void LevelHierarchy::createFrame() {
     // Renderer-Auswahl nach Änderungen am Instanzvektor nachführen.
     if (modInstCamData) {
         const auto selected = findObject(selectedId);
+        selectedIndex = selected == levels.end() ? -1 : static_cast<int>(selected - levels.begin());
 
         modInstCamData->micSelectedLevel =
             (isHighlighting && selected != levels.end())

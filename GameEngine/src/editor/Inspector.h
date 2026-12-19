@@ -34,6 +34,7 @@ public:
     }
 
     void createFrameModel();
+    void drawAudioSources();
 
     void createPositionsWindow(VkRenderData& renderData, ModelInstanceCamData& modInstCamData);
     //void resetPositionWindowOctreeView();
@@ -148,6 +149,15 @@ public:
     ModelInstanceCamData* modInstCamData = nullptr;
 
 private:
+    void drawAudioFileDialog();
+    void drawSoundAssets();
+    void drawAudioSurfaces();
+    std::string mNewSoundAssetName;
+    std::string mAudioFileAsset;
+    std::weak_ptr<AssimpInstance> mAudioFileTarget;
+    std::string mAudioFileSource;
+    std::string mNewAudioSourceName;
+    AudioSourceSettings mAudioSliderBefore{};
 
     bool InputFloatWithArrows(const char* label, float* value, float step = 0.1f)
     {

@@ -78,17 +78,16 @@ bool Window::init(int width, int height, std::string title) {
     Logger::log(1, "%s error: Could not init Vulkan\n", __FUNCTION__);
     return false;
 
-  }  /* use SDL for audio */
+  }
+
   if (!mAudioManager.init()) {
     Logger::log(1, "%s error: unable to init audio, skipping\n", __FUNCTION__);
   }
 
   if (mAudioManager.isInitialized()) {
-    if (!mAudioManager.loadMusicFromFolder("assets/music", "mp3")) {
-      Logger::log(1, "%s warning: not MP3 tracks found, skipping\n", __FUNCTION__);
-    }
-    if (!mAudioManager.loadMusicFromFolder("assets/music", "ogg")) {
-      Logger::log(1, "%s warning: not OGG tracks found, skipping\n", __FUNCTION__);
+    mRenderer->attachAudio(mAudioManager);
+    for (const char* extension : {"ogg", "mp3", "wav", "flac"}) {
+      mAudioManager.loadMusicFromFolder("assets/music", extension);
     }
     if (!mAudioManager.loadWalkFootsteps("assets/sounds/Fantozzi-SandL1.wav")) {
       Logger::log(1, "%s warning: could not load walk footsteps, skipping\n", __FUNCTION__);
@@ -135,6 +134,7 @@ void Window::mainLoop() {
       break;
     }
 
+    mAudioManager.updateMusic();
     glfwPollEvents();
 
     /* calculate the time we needed for the current frame, feed it to the next draw() call */

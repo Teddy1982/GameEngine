@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "User_interface_globals.h"
+#include "../model/AssimpInstance.h"
 #include "../tools/Logger.h"
 
 void GameObjectHierarchy::addGameObject(GameObject gameObject) {
@@ -17,6 +18,53 @@ void GameObjectHierarchy::addGameObject(GameObject gameObject) {
     gameObject.instance->id = nextId;
     gameObject.id = nextId++;
     gameObjects.push_back(std::move(gameObject));
+}
+
+void GameObjectHierarchy::removeModelObjects(const std::shared_ptr<AssimpModel>& model) {
+    std::erase_if(removedModelObjects, [](const auto& entry) { return entry.instance.expired(); });
+    const bool hadSelection = selectedIndex >= 0 && static_cast<std::size_t>(selectedIndex) < gameObjects.size();
+    const auto selectedId = hadSelection ? gameObjects[selectedIndex].id : 0;
+
+    std::size_t originalIndex = 0;
+    std::erase_if(gameObjects, [&](const GameObject& object) {
+        const auto index = originalIndex++;
+        if (!object.instance || object.instance->getModel() != model) return false;
+        if (pendingCloneId == object.id) pendingCloneId = 0;
+        removedModelObjects.push_back({object.instance, {object.name, object.id, object.fileType}, index});
+        return true;
+    });
+
+    const auto selected = std::find_if(gameObjects.begin(), gameObjects.end(),
+        [selectedId](const auto& object) { return selectedId != 0 && object.id == selectedId; });
+    selectedIndex = selected == gameObjects.end() ? -1 : static_cast<int>(selected - gameObjects.begin());
+    if (hadSelection && selectedIndex == -1) inspectorWindow.setData("", FileType::UNDEFINED);
+}
+
+void GameObjectHierarchy::restoreModelObjects() {
+    if (!modInstCamData || removedModelObjects.empty()) return;
+
+    const auto& instances = modInstCamData->micAssimpInstances;
+    bool restored = false;
+    std::erase_if(removedModelObjects, [&](const RemovedModelObject& entry) {
+        auto instance = entry.instance.lock();
+        if (!instance) return true;
+        if (std::find(instances.begin(), instances.end(), instance) == instances.end()) return false;
+
+        auto object = entry.object;
+        object.instance = std::move(instance);
+        const auto index = std::min(entry.index, gameObjects.size());
+        gameObjects.insert(gameObjects.begin() + index, std::move(object));
+        restored = true;
+        return true;
+    });
+    if (!restored) return;
+
+    const int index = modInstCamData->micSelectedInstance;
+    const auto instance = index > 0 && static_cast<std::size_t>(index) < instances.size() ? instances[index] : nullptr;
+    const auto selected = std::find_if(gameObjects.begin(), gameObjects.end(),
+        [&instance](const auto& object) { return instance && object.instance == instance; });
+    selectedIndex = selected == gameObjects.end() ? -1 : static_cast<int>(selected - gameObjects.begin());
+    if (selectedIndex != -1) inspectorWindow.setData(selected->name, selected->fileType);
 }
 
 std::size_t GameObjectHierarchy::cloneGameObject(
@@ -42,7 +90,7 @@ std::size_t GameObjectHierarchy::cloneGameObject(
         return 0;
     }
 
-    // Vor dem Hinzufügen kopieren, da gameObjects dadurch wachsen kann.
+    // Vor dem Hinzufï¿½gen kopieren, da gameObjects dadurch wachsen kann.
     const GameObject source = *sourceIt;
 
     const auto& currentInstances = modInstCamData->micAssimpInstances;
@@ -58,7 +106,7 @@ std::size_t GameObjectHierarchy::cloneGameObject(
     std::size_t createdCount = 0;
 
     for (std::size_t i = 0; i < count; ++i) {
-        // Der Callback legt die Kopie an und wählt sie aus.
+        // Der Callback legt die Kopie an und wï¿½hlt sie aus.
         modInstCamData->micInstanceCloneCallbackFunction(source.instance);
 
         const int newIndex = modInstCamData->micSelectedInstance;
@@ -241,7 +289,7 @@ void GameObjectHierarchy::createFrame(bool allowEditing) {
         }
     }
 
-    // Löschen nach der Darstellung.
+    // Lï¿½schen nach der Darstellung.
     if (pendingDeleteId != 0) {
         auto object = findObject(pendingDeleteId);
 
@@ -261,7 +309,7 @@ void GameObjectHierarchy::createFrame(bool allowEditing) {
                 );
             }
             else {
-                // Kopie behalten, während der Callback den Vektor verändert.
+                // Kopie behalten, wï¿½hrend der Callback den Vektor verï¿½ndert.
                 auto instance = object->instance;
 
                 modInstCamData->micInstanceDeleteCallbackFunction(
@@ -337,7 +385,7 @@ void GameObjectHierarchy::createFrame(bool allowEditing) {
         cloneGameObject(pendingCloneId, 1);
     }
 
-    // Drag-and-drop verändert nur die Hierarchiereihenfolge.
+    // Drag-and-drop verï¿½ndert nur die Hierarchiereihenfolge.
     if (pendingDragSource != 0 &&
         pendingDragTarget != 0 &&
         pendingDragSource != pendingDragTarget) {
@@ -361,7 +409,7 @@ void GameObjectHierarchy::createFrame(bool allowEditing) {
                 --targetIndex;
             }
 
-            // Einfügen vor dem Zielobjekt.
+            // Einfï¿½gen vor dem Zielobjekt.
             gameObjects.insert(
                 gameObjects.begin() + targetIndex,
                 std::move(item)
@@ -369,7 +417,7 @@ void GameObjectHierarchy::createFrame(bool allowEditing) {
         }
     }
 
-    // Renderer-Auswahl nach Änderungen am Instanzvektor nachführen.
+    // Renderer-Auswahl nach ï¿½nderungen am Instanzvektor nachfï¿½hren.
     const auto selected = findObject(selectedId);
     selectedIndex = selected == gameObjects.end()
         ? -1

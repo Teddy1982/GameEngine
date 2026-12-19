@@ -20,6 +20,7 @@
 #include "../model/ModelSettings.h"
 #include "../model/LevelSettings.h"
 #include "../tools/Logger.h"
+#include "../tools/AudioManager.h"
 #include "../octree/BoundingBox3D.h"
 #include "../tools/Tools.h"
 
@@ -69,7 +70,11 @@ bool InspectorWindow::init(VkRenderData& rData) {
 }
 
 void InspectorWindow::createFrame() {
+    drawAudioFileDialog();
     switch (selFileType) {
+    case FileType::LEVEL:
+        drawAudioSurfaces();
+        break;
     case FileType::AUDIO:
         break;
     case FileType::MATERIAL:
@@ -523,6 +528,7 @@ void InspectorWindow::createFrameModel() {
             bool audioInitialized = modInstCamData->micIsAudioManagerInitializedCallbackFunction();
 
             bool playlistHasEntries = !playlist.empty();
+            if (playlistHasEntries) mCurrentPlaylistPos = std::clamp(mCurrentPlaylistPos, 0, static_cast<int>(playlist.size()) - 1);
             ImGui::BeginDisabled(!playlistHasEntries || !audioInitialized);
 
             bool musicPlaying = modInstCamData->micIsMusicPlayingCallbackFunction();
@@ -609,6 +615,8 @@ void InspectorWindow::createFrameModel() {
             }
             ImGui::EndDisabled();
 
+            ImGui::EndDisabled(); // Playlist controls
+            ImGui::BeginDisabled(!audioInitialized);
             int musicVolume = modInstCamData->micGetMusicVolumeCallbackFunction();
             ImGui::Text("Music Volume: ");
             ImGui::SameLine();
@@ -627,8 +635,19 @@ void InspectorWindow::createFrameModel() {
                 modInstCamData->micSetSoundEffectsVolumeCallbackFunction(soundVolume);
             }
 
+            if (auto* audio = modInstCamData->micAudioManager) {
+                int dialogVolume = audio->getDialogVolume();
+                ImGui::Text("Dialog Volume: ");
+                ImGui::SameLine();
+                if (ImGui::SliderInt("##DialogVolume", &dialogVolume, 0, 128, "%d", flags)) {
+                    audio->setDialogVolume(dialogVolume);
+                }
+            }
             ImGui::EndDisabled();
         }
+
+        drawSoundAssets();
+        drawAudioSources();
 
         //================================================================
         //================================================================
@@ -1153,13 +1172,27 @@ void InspectorWindow::createFrameModel() {
             }
             ImGui::PopItemWidth();
 
+/*
             ImGui::Text("                 ");
             ImGui::SameLine();
             if (ImGui::Button("Create New Instance")) {
                 std::shared_ptr<AssimpModel> currentModel = modInstCamData->micModelList[modInstCamData->micSelectedModel];
                 modInstCamData->micInstanceAddCallbackFunction(currentModel);
-                /* select new instance */
                 modInstCamData->micSelectedInstance = modInstCamData->micAssimpInstances.size() - 1;
+            }
+*/
+            ImGui::Text("Create Instances:");
+            ImGui::SameLine();
+            ImGui::PushItemWidth(300.0f);
+            ImGui::SliderInt("##MassInstanceCreation", &mManyInstanceCreateNum, 1, 100, "%d", flags);
+            ImGui::PopItemWidth();
+            ImGui::Text("");
+            ImGui::SameLine(0.0f, 130.0f);
+            if (ImGui::Button("Create Instance(s)##Create")) {
+                std::shared_ptr<AssimpModel> currentModel = modInstCamData->micModelList[modInstCamData->micSelectedModel];
+                if (gameObjectHierarchy.selectedIndex != -1) {
+                    gameObjectHierarchy.cloneGameObject(gameObjectHierarchy.gameObjects[gameObjectHierarchy.selectedIndex].id, mManyInstanceCreateNum);
+                }
             }
 
             ImGui::SameLine();
@@ -1184,20 +1217,6 @@ void InspectorWindow::createFrameModel() {
                     ImGui::CloseCurrentPopup();
                 }
                 ImGui::EndPopup();
-            }
-
-            ImGui::Text("Create Instances:");
-            ImGui::SameLine();
-            ImGui::PushItemWidth(300.0f);
-            ImGui::SliderInt("##MassInstanceCreation", &mManyInstanceCreateNum, 1, 100, "%d", flags);
-            ImGui::PopItemWidth();
-            ImGui::SameLine();
-            if (ImGui::Button("Go!##Create")) {
-                std::shared_ptr<AssimpModel> currentModel = modInstCamData->micModelList[modInstCamData->micSelectedModel];
-                //modInstCamData->micInstanceAddManyCallbackFunction(currentModel, mManyInstanceCreateNum);
-                if (gameObjectHierarchy.selectedIndex != -1) {
-                    gameObjectHierarchy.cloneGameObject(gameObjectHierarchy.gameObjects[gameObjectHierarchy.selectedIndex].id, mManyInstanceCreateNum);
-                }
             }
 
             ImGui::EndDisabled();
@@ -2298,6 +2317,8 @@ void InspectorWindow::createFrameModel() {
                 mModelHasFaceAnims = mCurrentModel->hasAnimMeshes();
 
                 settings = modInstCamData->micAssimpInstances.at(modInstCamData->micSelectedInstance)->getInstanceSettings();
+                mSavedInstanceSettings.isAudioSources = settings.isAudioSources;
+                mSavedInstanceSettings.isAudioAnimationMarkers = settings.isAudioAnimationMarkers;
                 if (mCurrentInstance != modInstCamData->micAssimpInstances.at(modInstCamData->micSelectedInstance)) {
                     mCurrentInstance = modInstCamData->micAssimpInstances.at(modInstCamData->micSelectedInstance);
                     mCurrentModel = mCurrentInstance->getModel();
@@ -2782,6 +2803,326 @@ void InspectorWindow::createFrameModel() {
     }
 
     ImGui::End();
+}
+
+void InspectorWindow::drawAudioFileDialog() {
+    auto* dialog = ImGuiFileDialog::Instance();
+    if (!dialog->Display("ChooseAudioSourceFile")) return;
+    if (dialog->IsOk() && modInstCamData) {
+        const auto filename = dialog->GetFilePathName();
+        const std::filesystem::path path(std::u8string(filename.begin(), filename.end()));
+        const auto relative = path.lexically_relative(std::filesystem::current_path());
+        const auto text = (relative.empty() ? path : relative).generic_u8string();
+        if (!mAudioFileAsset.empty()) {
+            auto& assets = modInstCamData->micSoundAssets;
+            if (const auto it = assets.find(mAudioFileAsset); it != assets.end()) {
+                const std::string file(text.begin(), text.end());
+                auto& files = it->second.files;
+                if (std::find(files.begin(), files.end(), file) == files.end()) files.push_back(file);
+                if (auto* audio = modInstCamData->micAudioManager) audio->setSoundAssets(assets);
+                modInstCamData->micSetConfigDirtyCallbackFunction(true);
+            }
+        } else if (const auto instance = mAudioFileTarget.lock()) {
+            const auto& instances = modInstCamData->micAssimpInstances;
+            const auto old = instance->getInstanceSettings();
+            if (std::find(instances.begin(), instances.end(), instance) != instances.end() &&
+                old.isAudioSources.contains(mAudioFileSource)) {
+                auto settings = old;
+                settings.isAudioSources.at(mAudioFileSource).file.assign(text.begin(), text.end());
+                instance->setInstanceSettings(settings);
+                modInstCamData->micSettingsContainer->applyEditInstanceSettings(instance, settings, old);
+                modInstCamData->micSetConfigDirtyCallbackFunction(true);
+            }
+        }
+    }
+    dialog->Close();
+    mAudioFileTarget.reset();
+    mAudioFileSource.clear();
+    mAudioFileAsset.clear();
+}
+
+namespace {
+constexpr const char* audioStates[] = {"idle", "walk", "run", "hop", "jump", "punch", "pick", "roll", "kick", "interact", "wave"};
+
+bool chooseSoundAsset(const char* label, const SoundAssetMap& assets, std::string& value) {
+    bool changed = false;
+    if (ImGui::BeginCombo(label, value.empty() ? "(none)" : value.c_str())) {
+        if (ImGui::Selectable("(none)", value.empty())) { value.clear(); changed = true; }
+        for (const auto& [name, asset] : assets) {
+            if (ImGui::Selectable(name.c_str(), value == name)) { value = name; changed = true; }
+        }
+        ImGui::EndCombo();
+    }
+    if (!value.empty() && !assets.contains(value)) ImGui::TextDisabled("Missing sound asset");
+    return changed;
+}
+
+void openAudioPicker() {
+    IGFD::FileDialogConfig config;
+    config.path = "assets";
+    config.countSelectionMax = 1;
+    config.flags = ImGuiFileDialogFlags_Modal;
+    ImGuiFileDialog::Instance()->OpenDialog("ChooseAudioSourceFile", "Choose Audio File",
+        "Audio{.wav,.ogg,.mp3,.flac}", config);
+}
+}
+
+void InspectorWindow::drawSoundAssets() {
+    if (!ImGui::CollapsingHeader("Sound Assets (scene)")) return;
+    auto& assets = modInstCamData->micSoundAssets;
+    ImGui::TextWrapped("Reusable file collections. Each new playback picks one variant.");
+    ImGui::InputTextWithHint("##newSoundAsset", "e.g. steps.metal", &mNewSoundAssetName);
+    ImGui::SameLine();
+    bool changed = false;
+    ImGui::BeginDisabled(mNewSoundAssetName.find_first_not_of(" \t") == std::string::npos ||
+                         mNewSoundAssetName.find("##") != std::string::npos || assets.contains(mNewSoundAssetName));
+    if (ImGui::Button("Add Asset")) {
+        assets.try_emplace(mNewSoundAssetName);
+        mNewSoundAssetName.clear();
+        changed = true;
+    }
+    ImGui::EndDisabled();
+    std::string remove;
+    for (auto& [name, asset] : assets) {
+        if (!ImGui::TreeNode(name.c_str(), "%s (%zu)", name.c_str(), asset.files.size())) continue;
+        if (ImGui::Button("Add Variant...")) {
+            mAudioFileAsset = name;
+            mAudioFileTarget.reset();
+            openAudioPicker();
+        }
+        int removeVariant = -1;
+        for (std::size_t i = 0; i < asset.files.size(); ++i) {
+            ImGui::PushID(static_cast<int>(i));
+            if (ImGui::SmallButton("Remove")) removeVariant = static_cast<int>(i);
+            ImGui::SameLine();
+            ImGui::TextWrapped("%s", asset.files[i].c_str());
+            ImGui::PopID();
+        }
+        if (removeVariant >= 0) {
+            asset.files.erase(asset.files.begin() + removeVariant);
+            changed = true;
+        }
+        if (ImGui::Button("Delete Asset")) ImGui::OpenPopup("Delete sound asset?");
+        if (ImGui::BeginPopupModal("Delete sound asset?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::TextUnformatted("Sources referencing this asset fall back to their direct file, if set.");
+            if (ImGui::Button("Delete")) { remove = name; ImGui::CloseCurrentPopup(); }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+        ImGui::TreePop();
+    }
+    if (!remove.empty()) { assets.erase(remove); changed = true; }
+    if (changed) {
+        if (auto* audio = modInstCamData->micAudioManager) audio->setSoundAssets(assets);
+        modInstCamData->micSetConfigDirtyCallbackFunction(true);
+    }
+}
+
+void InspectorWindow::drawAudioSurfaces() {
+    const int selected = levelHierarchy.selectedIndex;
+    if (!modInstCamData || selected < 0 || static_cast<std::size_t>(selected) >= levelHierarchy.levels.size()) return;
+    const auto& level = levelHierarchy.levels[selected].level;
+    if (!level) return;
+    if (ImGui::Begin("Inspector")) {
+        ImGui::Text("Level: %s", selFilename.c_str());
+        ImGui::Checkbox("Show acoustic surface overlay", &renderData->rdDrawAudioSurfaces);
+        ImGui::TextWrapped("Assign a footstep asset and three wall transmission gains (low, mid, high) to imported materials.");
+        drawSoundAssets();
+        std::set<std::string> materials;
+        for (std::size_t i = 0; i < level->getLevelMeshes().size(); ++i) materials.insert(level->getMeshMaterial(i));
+        auto settings = level->getLevelSettings();
+        bool changed = false;
+        for (const auto& name : materials) {
+            ImGui::PushID(name.c_str());
+            if (ImGui::TreeNode("##material", "%s", name.c_str())) {
+                const auto existing = settings.lsAudioSurfaces.find(name);
+                if (existing == settings.lsAudioSurfaces.end()) {
+                    if (ImGui::Button("Configure surface")) { settings.lsAudioSurfaces.try_emplace(name); changed = true; }
+                } else {
+                    auto& surface = existing->second;
+                    changed |= chooseSoundAsset("Footstep asset", modInstCamData->micSoundAssets, surface.footstepAsset);
+                    int preset = -1;
+                    const char* materials[] = {"Concrete", "Wood", "Metal", "Glass", "Fabric"};
+                    if (ImGui::Combo("Apply transmission preset", &preset, materials, IM_ARRAYSIZE(materials))) {
+                        constexpr glm::vec3 bands[] = {{.32f,.12f,.035f}, {.55f,.34f,.15f}, {.18f,.08f,.055f}, {.75f,.54f,.33f}, {.68f,.36f,.15f}};
+                        surface.transmission = bands[preset];
+                        changed = true;
+                    }
+                    changed |= ImGui::SliderFloat3("Transmission", glm::value_ptr(surface.transmission), 0.0f, 1.0f,
+                                                   "%.3f", ImGuiSliderFlags_AlwaysClamp);
+                    changed |= ImGui::ColorEdit3("Overlay color", glm::value_ptr(surface.color));
+                    if (ImGui::Button("Reset surface")) { settings.lsAudioSurfaces.erase(existing); changed = true; }
+                }
+                ImGui::TreePop();
+            }
+            ImGui::PopID();
+        }
+        if (changed) {
+            level->setLevelSettings(std::move(settings));
+            modInstCamData->micSetConfigDirtyCallbackFunction(true);
+        }
+    }
+    ImGui::End();
+}
+
+void InspectorWindow::drawAudioSources() {
+    const int index = gameObjectHierarchy.selectedIndex;
+    if (!modInstCamData || index < 0 || static_cast<std::size_t>(index) >= gameObjectHierarchy.gameObjects.size()) return;
+    const auto instance = gameObjectHierarchy.gameObjects[index].instance;
+    if (!instance || !ImGui::CollapsingHeader("Audio Sources")) return;
+
+    auto* audio = modInstCamData->micAudioManager;
+    const auto old = instance->getInstanceSettings();
+    auto settings = old;
+    bool changed = false;
+    auto before = old;
+    std::string removed;
+    ImGui::PushID(instance.get());
+    ImGui::TextUnformatted("Configure sources per GameObject. Preview plays once in the editor.");
+    ImGui::Checkbox("Show 3D source ranges", &renderData->rdDrawAudioRanges);
+    if (renderData->rdDrawAudioRanges) ImGui::TextUnformatted("Green: minimum distance. Orange: maximum distance.");
+    ImGui::InputTextWithHint("##newAudioSource", nullptr, &mNewAudioSourceName);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(mNewAudioSourceName.find_first_not_of(" \t") == std::string::npos ||
+                         mNewAudioSourceName.find("##") != std::string::npos ||
+                         settings.isAudioSources.contains(mNewAudioSourceName));
+    if (ImGui::Button("Add Source")) {
+        settings.isAudioSources.try_emplace(mNewAudioSourceName);
+        mNewAudioSourceName.clear();
+        changed = true;
+    }
+    ImGui::EndDisabled();
+
+    bool liveEdit = false;
+    for (auto& [name, source] : settings.isAudioSources) {
+        ImGui::PushID(name.c_str());
+        const bool open = ImGui::TreeNode("##source", "%s", name.c_str());
+        if (!open) {
+            ImGui::PopID();
+            continue;
+        }
+        const auto slider = [&](bool edited) {
+            if (ImGui::IsItemActivated()) mAudioSliderBefore = old.isAudioSources.contains(name) ? old.isAudioSources.at(name) : source;
+            liveEdit |= edited;
+            if (ImGui::IsItemDeactivatedAfterEdit()) {
+                before.isAudioSources.at(name) = mAudioSliderBefore;
+                changed = true;
+            }
+        };
+        static const char* types[] = {"3D Sound", "3D Dialog", "2D Dialog", "2D Music"};
+        int type = static_cast<int>(source.type);
+        if (ImGui::Combo("Type", &type, types, IM_ARRAYSIZE(types))) {
+            source.type = static_cast<AudioSourceType>(type);
+            changed = true;
+        }
+        ImGui::TextWrapped("File: %s", source.file.empty() ? "(none)" : source.file.c_str());
+        if (ImGui::Button("Choose Audio File...")) {
+            mAudioFileTarget = instance;
+            mAudioFileSource = name;
+            mAudioFileAsset.clear();
+            openAudioPicker();
+        }
+        changed |= chooseSoundAsset("Sound asset", modInstCamData->micSoundAssets, source.asset);
+        if (ImGui::BeginCombo("Loop while activity", source.stateLoop.empty() ? "(disabled)" : source.stateLoop.c_str())) {
+            if (ImGui::Selectable("(disabled)", source.stateLoop.empty())) { source.stateLoop.clear(); changed = true; }
+            for (const auto* state : audioStates) {
+                if (ImGui::Selectable(state, source.stateLoop == state)) { source.stateLoop = state; changed = true; }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::BeginDisabled(!source.stateLoop.empty());
+        if (ImGui::InputTextWithHint("Event", "footstep / enter.jump / custom", &source.event)) changed = true;
+        if (ImGui::BeginCombo("Event presets", "Choose a preset...")) {
+            for (const auto* event : {"footstep", "footstep.walk", "footstep.run", "land", "collision.begin", "collision.object", "collision.level", "trigger.enter", "trigger.exit"}) {
+                if (ImGui::Selectable(event, source.event == event)) { source.event = event; changed = true; }
+            }
+            for (const auto* state : audioStates) {
+                for (const auto* prefix : {"enter.", "leave."}) {
+                    const auto event = std::string(prefix) + state;
+                    if (ImGui::Selectable(event.c_str(), source.event == event)) { source.event = event; changed = true; }
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::EndDisabled();
+        constexpr auto clamp = ImGuiSliderFlags_AlwaysClamp;
+        slider(ImGui::SliderFloat("Volume", &source.volume, 0.0f, 2.0f, "%.2f", clamp));
+        ImGui::BeginDisabled(!source.stateLoop.empty() || !source.event.empty());
+        changed |= ImGui::Checkbox("Loop", &source.loop);
+        changed |= ImGui::Checkbox("Play on entering Play mode", &source.playOnStart);
+        ImGui::EndDisabled();
+        if (source.isSpatial()) {
+            slider(ImGui::DragFloat("Min. distance (m)", &source.minDistance, 0.1f, 0.1f, 9999.0f, "%.1f", clamp));
+            slider(ImGui::DragFloat("Max. distance (m)", &source.maxDistance, 0.1f, 0.2f, 10000.0f, "%.1f", clamp));
+            if (source.maxDistance < source.minDistance + 0.1f) source.maxDistance = source.minDistance + 0.1f;
+            slider(ImGui::SliderFloat("Doppler", &source.doppler, 0.0f, 2.0f, "%.2f", clamp));
+            slider(ImGui::DragFloat3("World offset (m)", glm::value_ptr(source.offset), 0.05f));
+            changed |= ImGui::Checkbox("Wall occlusion (PhysX)", &source.occlusion);
+        }
+        ImGui::BeginDisabled(!audio || !audio->isInitialized() || (source.file.empty() && source.asset.empty()));
+        if (ImGui::Button("Preview")) audio->playSource(instance, name);
+        ImGui::SameLine();
+        if (ImGui::Button("Stop Preview")) audio->stopSource(*instance, name);
+        ImGui::EndDisabled();
+        if (audio && audio->getSourceState(*instance, name) == AudioManager::SourceState::loadFailed) {
+            ImGui::TextUnformatted("No playable file. Check the asset variants, file path and format.");
+        }
+        if (ImGui::Button("Remove Source")) removed = name;
+        ImGui::TreePop();
+        ImGui::PopID();
+
+        ImGui::Separator();
+    }
+    if (ImGui::TreeNode("Animation Audio Events")) {
+        ImGui::TextWrapped("A marker fires when the dominant clip crosses its normalized timeline position.");
+        const auto model = instance->getModel();
+        if (model) {
+            const auto& clips = model->getAnimClips();
+            if (!clips.empty() && ImGui::Button("Add Marker")) { settings.isAudioAnimationMarkers.emplace_back(); changed = true; }
+            int erase = -1;
+            for (std::size_t i = 0; i < settings.isAudioAnimationMarkers.size(); ++i) {
+                auto& marker = settings.isAudioAnimationMarkers[i];
+                ImGui::PushID(static_cast<int>(i));
+                const auto label = marker.clip >= 0 && static_cast<std::size_t>(marker.clip) < clips.size() ?
+                    clips[marker.clip]->getClipName() : std::string("(missing clip)");
+                if (ImGui::BeginCombo("Clip", label.c_str())) {
+                    for (std::size_t c = 0; c < clips.size(); ++c) {
+                        ImGui::PushID(static_cast<int>(c));
+                        if (ImGui::Selectable(clips[c]->getClipName().c_str(), marker.clip == c)) {
+                            marker.clip = static_cast<int>(c);
+                            changed = true;
+                        }
+                        ImGui::PopID();
+                    }
+                    ImGui::EndCombo();
+                }
+                changed |= ImGui::SliderFloat("Phase", &marker.phase, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+                changed |= ImGui::InputText("Event name", &marker.event);
+                ImGui::BeginDisabled(!audio || marker.event.empty());
+                if (ImGui::Button("Trigger Event") && !audio->emitEvent(instance, marker.event)) {
+                    Logger::log(1, "Audio: no source responds to '%s'\n", marker.event.c_str());
+                }
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+                if (ImGui::Button("Remove Marker")) erase = static_cast<int>(i);
+                ImGui::Separator();
+                ImGui::PopID();
+            }
+            if (erase >= 0) { settings.isAudioAnimationMarkers.erase(settings.isAudioAnimationMarkers.begin() + erase); changed = true; }
+        }
+        ImGui::TreePop();
+    }
+    if (!removed.empty()) {
+        settings.isAudioSources.erase(removed);
+        changed = true;
+    }
+    if (changed || liveEdit) {
+        instance->setInstanceSettings(settings);
+        modInstCamData->micSetConfigDirtyCallbackFunction(true);
+    }
+    if (changed) modInstCamData->micSettingsContainer->applyEditInstanceSettings(instance, settings, before);
+    ImGui::PopID();
 }
 
 int InspectorWindow::nameInputFilter(ImGuiInputTextCallbackData* data) {

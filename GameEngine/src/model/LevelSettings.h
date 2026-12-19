@@ -2,6 +2,7 @@
 
 #include <string>
 #include <glm/glm.hpp>
+#include "AudioSourceSettings.h"
 
 struct LevelSettings {
   std::string lsLevelFilenamePath;
@@ -11,4 +12,5 @@ struct LevelSettings {
   glm::vec3 lsWorldRotation = glm::vec3(0.0f);
   float lsScale = 1.0f;
   bool lsSwapYZAxis = false;
+  AudioSurfaceMap lsAudioSurfaces;
 };

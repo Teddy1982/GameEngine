@@ -9,11 +9,14 @@
 
 #include "../vulkan/Enums.h"
 #include "../tools/AABB.h"
+#include "AudioSourceSettings.h"
 
 struct MeshTriangle;
 
 struct InstanceSettings {
   std::string isModelFile;
+  AudioSourceSettingsMap isAudioSources;
+  std::vector<AudioAnimationMarker> isAudioAnimationMarkers;
 
   glm::vec3 isWorldPosition = glm::vec3(0.0f);
   glm::vec3 isWorldRotation = glm::vec3(0.0f);

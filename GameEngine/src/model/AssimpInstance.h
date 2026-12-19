@@ -34,6 +34,13 @@ class AssimpInstance {
 
     void setInstanceSettings(InstanceSettings settings);
     InstanceSettings getInstanceSettings();
+    const AudioSourceSettingsMap& getAudioSources() const { return mInstanceSettings.isAudioSources; }
+    const auto& getAudioAnimationMarkers() const { return mInstanceSettings.isAudioAnimationMarkers; }
+    moveState getAudioMoveState() const { return mAnimState == animationState::playIdleWalkRun ? mInstanceSettings.isMoveState : mActionMoveState; }
+    bool isAudioMoving() const { return glm::dot(mInstanceSettings.isSpeed, mInstanceSettings.isSpeed) > 0.01f; }
+    bool isAudioGrounded() const { return mInstanceSettings.isInstanceOnGround; }
+    unsigned getAudioClip() const { return mInstanceSettings.isAnimBlendFactor >= 0.5f ? mInstanceSettings.isSecondAnimClipNr : mInstanceSettings.isFirstAnimClipNr; }
+    float getAudioClipTime() const { return mInstanceSettings.isAnimBlendFactor >= 0.5f ? mInstanceSettings.isSecondClipAnimPlayTimePos : mInstanceSettings.isFirstClipAnimPlayTimePos; }
 
     int getInstanceIndexPosition();
     int getInstancePerModelIndexPosition();

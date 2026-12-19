@@ -74,6 +74,13 @@ YAML::Emitter& operator<<(YAML::Emitter& out, const timeOfDay& tofd) {
 YAML::Emitter& operator<<(YAML::Emitter& out, const InstanceSettings& settings) {
   out << YAML::Key << "model-file";
   out << YAML::Value << settings.isModelFile;
+  if (!settings.isAudioAnimationMarkers.empty()) {
+    out << YAML::Key << "audio-animation-markers" << YAML::Value
+        << YAML::convert<std::vector<AudioAnimationMarker>>::encode(settings.isAudioAnimationMarkers);
+  }
+  if (!settings.isAudioSources.empty()) {
+    out << YAML::Key << "audio-sources" << YAML::Value << YAML::convert<AudioSourceSettingsMap>::encode(settings.isAudioSources);
+  }
   out << YAML::Key << "position";
   out << YAML::Value << settings.isWorldPosition;
   out << YAML::Key << "rotation";
@@ -333,6 +340,9 @@ YAML::Emitter& operator<<(YAML::Emitter& out, const LevelSettings& settings) {
   out << YAML::Value << settings.lsScale;
   out << YAML::Key << "swap-axes";
   out << YAML::Value << settings.lsSwapYZAxis;
+  if (!settings.lsAudioSurfaces.empty()) {
+    out << YAML::Key << "audio-surfaces" << YAML::Value << YAML::convert<AudioSurfaceMap>::encode(settings.lsAudioSurfaces);
+  }
 
   return out;
 }
@@ -509,6 +519,22 @@ std::vector<ExtendedBehaviorData> YamlParser::getBehaviorData() {
   }
 
   return behaviorData;
+}
+
+SoundAssetMap YamlParser::getSoundAssets() {
+  const YAML::Node& root = mYamlNode;
+  const auto node = root["sound-assets"];
+  SoundAssetMap assets;
+  if (!node || !node.IsMap()) return assets;
+  for (const auto& entry : node) {
+    if (!entry.first.IsScalar() || !entry.second.IsSequence()) continue;
+    try {
+      assets.emplace(entry.first.as<std::string>(), entry.second.as<SoundAsset>());
+    } catch (const YAML::Exception&) {
+      Logger::log(1, "Audio: ignoring invalid sound asset\n");
+    }
+  }
+  return assets;
 }
 
 std::vector<LevelSettings> YamlParser::getLevelConfigs() {
@@ -1184,6 +1210,11 @@ bool YamlParser::createConfigFile(VkRenderData renderData, ModelInstanceCamData 
   mYamlEmit << YAML::EndMap;
 
   mYamlEmit << YAML::Newline;
+
+  if (!modInstCamData.micSoundAssets.empty()) {
+    mYamlEmit << YAML::BeginMap << YAML::Key << "sound-assets" << YAML::Value
+              << YAML::convert<SoundAssetMap>::encode(modInstCamData.micSoundAssets) << YAML::EndMap << YAML::Newline;
+  }
 
   if (modInstCamData.micLevels.size() > 1) {
     mYamlEmit << YAML::BeginMap;

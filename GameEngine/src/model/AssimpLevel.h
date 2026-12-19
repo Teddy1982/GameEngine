@@ -36,6 +36,11 @@ class AssimpLevel {
     std::string getLevelFileNamePath();
 
     LevelSettings getLevelSettings();
+    const std::string& getMeshMaterial(std::size_t mesh) const { return mMeshMaterials.at(mesh); }
+    const AudioSurface* getAudioSurface(const std::string& material) const {
+      const auto it = mLevelSettings.lsAudioSurfaces.find(material);
+      return it == mLevelSettings.lsAudioSurfaces.end() ? nullptr : &it->second;
+    }
     void setLevelSettings(LevelSettings settings);
 
     void generateAABB();
@@ -72,6 +77,7 @@ private:
     LevelSettings mLevelSettings{};
 
     std::vector<VkMesh> mLevelMeshes{};
+    std::vector<std::string> mMeshMaterials;
     std::vector<VkVertexBufferData> mVertexBuffers{};
     std::vector<VkIndexBufferData> mIndexBuffers{};
 

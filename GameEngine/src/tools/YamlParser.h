@@ -27,6 +27,7 @@ class YamlParser {
     std::vector<CameraSettings> getCameraConfigs();
     std::vector<ExtendedBehaviorData> getBehaviorData();
     std::vector<LevelSettings> getLevelConfigs();
+    SoundAssetMap getSoundAssets();
 
     int getSelectedModelNum();
     int getSelectedInstanceNum();

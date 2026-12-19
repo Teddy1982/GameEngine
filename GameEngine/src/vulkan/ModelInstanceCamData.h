@@ -9,6 +9,7 @@
 #include <unordered_set>
 
 #include "Callbacks.h"
+#include "../model/AudioSourceSettings.h"
 #include "../model/SingleInstanceBehavior.h"
 
 // forward declaration
@@ -17,8 +18,11 @@ class AssimpInstance;
 class AssimpSettingsContainer;
 class AssimpLevel;
 class Camera;
+class AudioManager;
 
 struct ModelInstanceCamData {
+  SoundAssetMap micSoundAssets;
+  AudioManager* micAudioManager = nullptr; // Owned by Window.
   std::vector<std::shared_ptr<AssimpModel>> micModelList{};
   int micSelectedModel = 0;
 

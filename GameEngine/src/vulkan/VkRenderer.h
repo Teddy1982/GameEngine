@@ -57,6 +57,7 @@ class VkRenderer {
     std::optional<PhysXHitZoneHit> raycastHitZones(const glm::vec3& origin, const glm::vec3& direction,
                                                   float distance, const AssimpInstance* ignore = nullptr) const;
     VkRenderer(GLFWwindow *window);
+    void attachAudio(AudioManager& audio);
 
     bool init(unsigned int width, unsigned int height);
     void setSize(unsigned int width, unsigned int height);
@@ -247,6 +248,16 @@ class VkRenderer {
 
     void drawAABBs(std::vector<std::shared_ptr<AssimpInstance>> instances, glm::vec4 aabbColor);
     void drawPhysXColliderPreview();
+    void drawAudioPreview();
+    void appendAudioSurfacePreview(VkLineMesh& mesh);
+    const AudioSurface* audioSurfaceAt(int face) const;
+    struct AudioFaceRange {
+      std::size_t endFace; // Exclusive end in original (pre-cooking) triangle order.
+      std::weak_ptr<AssimpLevel> level;
+      std::string material;
+    };
+    std::vector<AudioFaceRange> mAudioFaceMaterials;
+    VkVertexBufferData mAudioPreviewBuffer{};
     void drawPhysXContactTriangles();
     std::shared_ptr<AssimpInstance> resolveMovementInstance() const;
     void updateControlledInstance(const std::shared_ptr<AssimpInstance>& instance);

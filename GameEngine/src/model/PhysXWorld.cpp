@@ -32,12 +32,10 @@ PxTransform getPose(AssimpInstance& instance) {
   return PxTransform(toPx(instance.getWorldPosition()), toPxRotation(instance.getRotation()));
 }
 
-void setPose(AssimpInstance& instance, const PxTransform& pose) {
-  const glm::vec3 position(pose.p.x, pose.p.y, pose.p.z);
-  const glm::quat rotation(pose.q.w, pose.q.x, pose.q.y, pose.q.z);
-  instance.setWorldPosition(position);
-  instance.setRotation(glm::degrees(glm::eulerAngles(rotation)));
-}
+struct InstanceTransform {
+  glm::vec3 position;
+  glm::vec3 rotation;
+};
 
 float positive(float value) {
   return std::isfinite(value) ? std::max(value, 0.001f) : 1.0f;
@@ -67,15 +65,18 @@ glm::vec3 fromPx(const PxVec3& value) {
 constexpr PxU32 levelQuery = 1;
 constexpr PxU32 hitZoneQuery = 2;
 constexpr PxU32 primaryShapeQuery = 4;
+constexpr PxU32 audioShapeQuery = 8;
 constexpr PxU32 levelShape = 1;
 constexpr PxU32 ignoreLevel = 2;
 
 class RayFilter : public PxQueryFilterCallback {
 public:
-  explicit RayFilter(PxU32 mask, const AssimpInstance* ignore = nullptr) : mask(mask), ignore(ignore) {}
+  explicit RayFilter(PxU32 mask, const AssimpInstance* ignore = nullptr, const AssimpInstance* ignore2 = nullptr)
+      : mask(mask), ignore(ignore), ignore2(ignore2) {}
   PxQueryHitType::Enum preFilter(const PxFilterData&, const PxShape* shape, const PxRigidActor* actor,
                                 PxHitFlags&) override {
-    return (shape->getQueryFilterData().word0 & mask) && (!ignore || actor->userData != ignore)
+    return (shape->getQueryFilterData().word0 & mask) && (!ignore || actor->userData != ignore) &&
+        (!ignore2 || actor->userData != ignore2)
         ? PxQueryHitType::eBLOCK : PxQueryHitType::eNONE;
   }
   PxQueryHitType::Enum postFilter(const PxFilterData&, const PxQueryHit&, const PxShape*, const PxRigidActor*) override {
@@ -84,6 +85,7 @@ public:
 private:
   PxU32 mask;
   const AssimpInstance* ignore;
+  const AssimpInstance* ignore2;
 };
 
 PxFilterFlags contactFilter(PxFilterObjectAttributes attributes0, PxFilterData data0,
@@ -218,7 +220,7 @@ struct Body {
   PxRigidActor* actor;
   PhysicsBodyType type;
   float scale;
-  PxTransform initialPose;
+  InstanceTransform initialTransform;
   PxShape* primaryShape;
   BodyConfig config;
   PhysXBoundary hitZoneBounds;
@@ -411,7 +413,7 @@ struct PhysXWorld::State {
 
     if (settings.usesPrimaryShape()) {
       const auto flags = trigger ? PxShapeFlag::eTRIGGER_SHAPE : settings.role == PhysicsShapeRole::sceneQuery ?
-          PxShapeFlag::eSCENE_QUERY_SHAPE : PxShapeFlag::eSIMULATION_SHAPE;
+          PxShapeFlag::eSCENE_QUERY_SHAPE : PxShapeFlags(PxShapeFlag::eSIMULATION_SHAPE | PxShapeFlag::eSCENE_QUERY_SHAPE);
       const bool box = settings.collider == PhysicsCollider::box;
       auto* shape = box ? physics->createShape(PxBoxGeometry(toPx(boundary.halfExtents * scale)), *material, true, flags) :
           physics->createShape(PxCapsuleGeometry(boundary.radius * scale, boundary.cylinderHeight * 0.5f * scale),
@@ -427,6 +429,8 @@ struct PhysXWorld::State {
       shape->setSimulationFilterData(PxFilterData(settings.collideWithLevel ? 0 : ignoreLevel, 0, 0, 0));
       if (settings.role == PhysicsShapeRole::sceneQuery) {
         shape->setQueryFilterData(PxFilterData(primaryShapeQuery, 0, 0, 0));
+      } else if (!trigger) {
+        shape->setQueryFilterData(PxFilterData(audioShapeQuery, 0, 0, 0));
       }
       const bool attached = actor->attachShape(*shape);
       if (attached) primaryShape = shape;
@@ -472,7 +476,9 @@ void PhysXWorld::clear(bool restoreTransforms) {
     auto& body = entry.second;
     if (restoreTransforms && body.type == PhysicsBodyType::dynamicBody) {
       if (auto instance = body.instance.lock()) {
-        setPose(*instance, body.initialPose);
+        // Preserve the original heading as well as the visible orientation.
+        instance->setWorldPosition(body.initialTransform.position);
+        instance->setRotation(body.initialTransform.rotation);
       }
     }
     body.actor->release();
@@ -497,18 +503,18 @@ bool PhysXWorld::drivesTransform(const AssimpInstance* instance) const {
 
 void PhysXWorld::update(const std::vector<std::shared_ptr<AssimpInstance>>& instances,
                         float deltaTime, bool playing, bool gravityEnabled) {
-  if (!playing) {
-    clear(true);
-    return;
-  }
+  // Keep the static level query mesh current in Edit mode too, for audio previews.
+  if (!playing) clear(true);
 
   std::unordered_set<const AssimpInstance*> active;
-  for (const auto& instance : instances) {
-    if (instance && instance->getModel() && instance->getInstanceIndexPosition() > 0 &&
-        instance->getModel()->getPhysXSettings().enabled &&
-        (instance->getModel()->getPhysXSettings().usesPrimaryShape() ||
-         !instance->getModel()->getModelSettings().msPhysXHitZones.empty())) {
-      active.insert(instance.get());
+  if (playing) {
+    for (const auto& instance : instances) {
+      if (instance && instance->getModel() && instance->getInstanceIndexPosition() > 0 &&
+          instance->getModel()->getPhysXSettings().enabled &&
+          (instance->getModel()->getPhysXSettings().usesPrimaryShape() ||
+           !instance->getModel()->getModelSettings().msPhysXHitZones.empty())) {
+        active.insert(instance.get());
+      }
     }
   }
   if (!mState && active.empty() && mLevelIndices.empty()) {
@@ -529,14 +535,15 @@ void PhysXWorld::update(const std::vector<std::shared_ptr<AssimpInstance>>& inst
     state.replaceLevel(mLevelVertices, mLevelIndices);
     mLevelGeometryChanged = false;
   }
-  std::unordered_map<const AssimpInstance*, PxTransform> originalPoses;
+  if (!playing) return;
+  std::unordered_map<const AssimpInstance*, InstanceTransform> originalTransforms;
   for (auto it = state.bodies.begin(); it != state.bodies.end();) {
     const auto instance = it->second.instance.lock();
     if (!instance || !active.count(instance.get()) ||
         !it->second.config.matches(instance->getModel()->getModelSettings()) ||
         PhysXBoundaryModel::getScale(instance->getScale()) != it->second.scale) {
       if (instance && active.count(instance.get()) && it->second.type == PhysicsBodyType::dynamicBody) {
-        originalPoses.emplace(instance.get(), it->second.initialPose);
+        originalTransforms.emplace(instance.get(), it->second.initialTransform);
       }
       state.contacts.forget(it->second.actor);
       it->second.actor->release();
@@ -565,9 +572,10 @@ void PhysXWorld::update(const std::vector<std::shared_ptr<AssimpInstance>>& inst
       const auto boundary = PhysXBoundaryModel::getBoundary(model, settings.collider);
       if (auto* actor = state.createActor(model, boundary, scale, pose, gravityEnabled, primaryShape)) {
         actor->userData = instance.get();
-        const auto original = originalPoses.find(instance.get());
-        const auto initialPose = original != originalPoses.end() ? original->second : getPose(*instance);
-        state.bodies.emplace(instance.get(), Body{instance, actor, type, scale, initialPose, primaryShape,
+        const auto original = originalTransforms.find(instance.get());
+        const auto initialTransform = original != originalTransforms.end() ? original->second :
+            InstanceTransform{instance->getWorldPosition(), instance->getRotation()};
+        state.bodies.emplace(instance.get(), Body{instance, actor, type, scale, initialTransform, primaryShape,
             BodyConfig::from(model), PhysXBoundaryModel::getHitZoneBounds(model, PhysicsCollider::box),
             PhysXBoundaryModel::getHitZoneBounds(model, PhysicsCollider::sphere)});
       }
@@ -729,6 +737,23 @@ std::optional<PhysXSceneQueryHit> PhysXWorld::raycastSceneShapes(const glm::vec3
   return PhysXSceneQueryHit{std::move(instance), fromPx(hit.block.position), fromPx(hit.block.normal), hit.block.distance};
 }
 
+std::optional<int> PhysXWorld::traceAudioPath(const glm::vec3& listener, const glm::vec3& source,
+                                             const AssimpInstance* emitter, const AssimpInstance* listenerBody) const {
+  const auto start = toPx(listener);
+  const auto ray = toPx(source) - start;
+  const float distance = ray.magnitude();
+  if (!mState || !mState->scene || !start.isFinite() || !std::isfinite(distance) || distance <= 0.02f) return {};
+  const auto direction = ray / distance;
+  RayFilter filter(levelQuery | audioShapeQuery, emitter, listenerBody);
+  PxQueryFilterData query(PxQueryFlag::eSTATIC | PxQueryFlag::eDYNAMIC | PxQueryFlag::ePREFILTER);
+  PxRaycastBuffer hit;
+  if (!mState->scene->raycast(start + 0.01f * direction, direction, distance - 0.02f, hit,
+                            PxHitFlag::eMESH_BOTH_SIDES | PxHitFlag::eFACE_INDEX, query, &filter) || !hit.hasBlock) return {};
+  if (hit.block.actor != mState->levelActor || !mState->levelMesh || hit.block.faceIndex >= mState->levelMesh->getNbTriangles()) return -1;
+  const auto* remap = mState->levelMesh->getTrianglesRemap();
+  return static_cast<int>(remap ? remap[hit.block.faceIndex] : hit.block.faceIndex);
+}
+
 std::optional<PhysXHitZoneHit> PhysXWorld::raycastHitZones(const glm::vec3& origin, const glm::vec3& direction,
                                                         float distance, const AssimpInstance* ignore) const {
   const auto ray = toPx(direction);
@@ -748,6 +773,8 @@ std::optional<PhysXHitZoneHit> PhysXWorld::raycastHitZones(const glm::vec3& orig
 }
 #else
 struct PhysXWorld::State {};
+std::optional<int> PhysXWorld::traceAudioPath(const glm::vec3&, const glm::vec3&, const AssimpInstance*,
+                                            const AssimpInstance*) const { return {}; }
 PhysXWorld::PhysXWorld() = default;
 PhysXWorld::~PhysXWorld() = default;
 void PhysXWorld::update(const std::vector<std::shared_ptr<AssimpInstance>>&, float, bool, bool) {}
@@ -767,3 +794,8 @@ std::optional<PhysXHitZoneHit> PhysXWorld::raycastHitZones(const glm::vec3&, con
                                                          const AssimpInstance*) const { return {}; }
 #endif
 
+
+bool PhysXWorld::isAudioPathBlocked(const glm::vec3& listener, const glm::vec3& source,
+                                   const AssimpInstance* emitter, const AssimpInstance* listenerBody) const {
+  return traceAudioPath(listener, source, emitter, listenerBody).has_value();
+}

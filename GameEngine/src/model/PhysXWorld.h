@@ -51,6 +51,11 @@ public:
   std::optional<PhysXLevelHit> raycastLevel(const glm::vec3& origin, float distance) const;
   std::optional<PhysXSceneQueryHit> raycastSceneShapes(const glm::vec3& origin, const glm::vec3& direction,
                                                        float distance, const AssimpInstance* ignore = nullptr) const;
+  // No value for an unobstructed ray; -1 for a blocker without a level material.
+  std::optional<int> traceAudioPath(const glm::vec3& listener, const glm::vec3& source,
+                                   const AssimpInstance* emitter, const AssimpInstance* listenerBody) const;
+  bool isAudioPathBlocked(const glm::vec3& listener, const glm::vec3& source,
+                          const AssimpInstance* emitter, const AssimpInstance* listenerBody) const;
   std::optional<PhysXHitZoneHit> raycastHitZones(const glm::vec3& origin, const glm::vec3& direction,
                                                float distance, const AssimpInstance* ignore = nullptr) const;
 

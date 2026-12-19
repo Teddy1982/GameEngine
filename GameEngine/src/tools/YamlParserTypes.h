@@ -228,6 +228,98 @@ namespace YAML {
     }
   };
 
+  template<>
+  struct convert<SoundAsset> {
+    static Node encode(const SoundAsset& rhs) { return convert<std::vector<std::string>>::encode(rhs.files); }
+    static bool decode(const Node& node, SoundAsset& rhs) { return convert<std::vector<std::string>>::decode(node, rhs.files); }
+  };
+
+  template<>
+  struct convert<AudioSurface> {
+    static Node encode(const AudioSurface& rhs) {
+      Node n;
+      n["footstep-asset"] = rhs.footstepAsset;
+      n["transmission"] = rhs.transmission;
+      n["color"] = rhs.color;
+      return n;
+    }
+    static bool decode(const Node& n, AudioSurface& rhs) {
+      if (!n.IsMap()) return false;
+      rhs.footstepAsset = n["footstep-asset"].as<std::string>("");
+      rhs.transmission = n["transmission"].as<glm::vec3>(rhs.transmission);
+      rhs.color = n["color"].as<glm::vec3>(rhs.color);
+      return true;
+    }
+  };
+
+  template<>
+  struct convert<AudioAnimationMarker> {
+    static Node encode(const AudioAnimationMarker& rhs) {
+      Node n;
+      n["clip"] = rhs.clip;
+      n["phase"] = rhs.phase;
+      n["event"] = rhs.event;
+      return n;
+    }
+    static bool decode(const Node& n, AudioAnimationMarker& rhs) {
+      if (!n.IsMap()) return false;
+      rhs.clip = n["clip"].as<int>(0);
+      rhs.phase = n["phase"].as<float>(0.5f);
+      rhs.event = n["event"].as<std::string>("");
+      return true;
+    }
+  };
+
+  template<>
+  struct convert<AudioSourceSettings> {
+    static Node encode(const AudioSourceSettings& rhs) {
+      Node node;
+      node["file"] = rhs.file;
+      if (!rhs.asset.empty()) node["asset"] = rhs.asset;
+      if (!rhs.event.empty()) node["event"] = rhs.event;
+      if (!rhs.stateLoop.empty()) node["state-loop"] = rhs.stateLoop;
+      const char* type = "sound-3d";
+      switch (rhs.type) {
+        case AudioSourceType::dialog3D: type = "dialog-3d"; break;
+        case AudioSourceType::dialog2D: type = "dialog-2d"; break;
+        case AudioSourceType::music2D: type = "music-2d"; break;
+        default: break;
+      }
+      node["type"] = type;
+      node["volume"] = rhs.volume;
+      node["loop"] = rhs.loop;
+      node["play-on-start"] = rhs.playOnStart;
+      node["min-distance"] = rhs.minDistance;
+      node["max-distance"] = rhs.maxDistance;
+      node["doppler"] = rhs.doppler;
+      node["occlusion"] = rhs.occlusion;
+      node["offset"] = rhs.offset;
+      return node;
+    }
+
+    static bool decode(const Node& node, AudioSourceSettings& rhs) {
+      if (!node.IsMap()) return false;
+      rhs = AudioSourceSettings{};
+      rhs.file = node["file"].as<std::string>("");
+      rhs.asset = node["asset"].as<std::string>("");
+      rhs.event = node["event"].as<std::string>("");
+      rhs.stateLoop = node["state-loop"].as<std::string>("");
+      const auto type = node["type"].as<std::string>("sound-3d");
+      if (type == "dialog-3d") rhs.type = AudioSourceType::dialog3D;
+      else if (type == "dialog-2d") rhs.type = AudioSourceType::dialog2D;
+      else if (type == "music-2d") rhs.type = AudioSourceType::music2D;
+      rhs.volume = node["volume"].as<float>(rhs.volume);
+      rhs.loop = node["loop"].as<bool>(rhs.loop);
+      rhs.playOnStart = node["play-on-start"].as<bool>(rhs.playOnStart);
+      rhs.minDistance = node["min-distance"].as<float>(rhs.minDistance);
+      rhs.maxDistance = node["max-distance"].as<float>(rhs.maxDistance);
+      rhs.doppler = node["doppler"].as<float>(rhs.doppler);
+      rhs.occlusion = node["occlusion"].as<bool>(rhs.occlusion);
+      rhs.offset = node["offset"].as<glm::vec3>(rhs.offset);
+      return true;
+    }
+  };
+
   /* read and write InstanceSettings */
   template<>
   struct convert<ExtendedInstanceSettings> {
@@ -243,6 +335,8 @@ namespace YAML {
       node["anim-clip-speed"] = rhs.isAnimSpeedFactor;
       node["anim-blend-factor"] = rhs.isAnimBlendFactor;
       node["target-of-cameras"] = rhs.eisCameraNames;
+      if (!rhs.isAudioSources.empty()) node["audio-sources"] = rhs.isAudioSources;
+      if (!rhs.isAudioAnimationMarkers.empty()) node["audio-animation-markers"] = rhs.isAudioAnimationMarkers;
       if (!rhs.isNodeTreeName.empty()) {
         node["node-tree"] = rhs.isNodeTreeName;
       }
@@ -264,6 +358,20 @@ namespace YAML {
     static bool decode(const Node& node, ExtendedInstanceSettings& rhs) {
       InstanceSettings defaultSettings{};
       rhs.isModelFile = node["model-file"].as<std::string>();
+      rhs.isAudioSources.clear();
+      rhs.isAudioAnimationMarkers = node["audio-animation-markers"].as<std::vector<AudioAnimationMarker>>(std::vector<AudioAnimationMarker>{});
+      const auto sources = node["audio-sources"];
+      if (sources && sources.IsMap()) {
+        for (const auto& entry : sources) {
+          const auto name = entry.first.as<std::string>("");
+          if (name.empty() || !entry.second.IsMap()) continue;
+          try {
+            rhs.isAudioSources.emplace(name, entry.second.as<AudioSourceSettings>());
+          } catch (const YAML::Exception&) {
+            Logger::log(1, "Audio: ignoring invalid source '%s' on model '%s'\n", name.c_str(), rhs.isModelFile.c_str());
+          }
+        }
+      }
       try {
         rhs.isWorldPosition = node["position"].as<glm::vec3>();
       } catch (...) {
@@ -796,11 +904,13 @@ namespace YAML {
       node["rotation"] = rhs.lsWorldRotation;
       node["scale"] = rhs.lsWorldRotation;
       node["swap-axes"] = rhs.lsSwapYZAxis;
+      if (!rhs.lsAudioSurfaces.empty()) node["audio-surfaces"] = rhs.lsAudioSurfaces;
       return node;
     }
 
     static bool decode(const Node& node, LevelSettings& rhs) {
       LevelSettings defaultSettings{};
+      rhs.lsAudioSurfaces = node["audio-surfaces"].as<AudioSurfaceMap>(AudioSurfaceMap{});
       rhs.lsLevelFilenamePath = node["level-file"].as<std::string>();
       rhs.lsLevelFilename = node["level-name"].as<std::string>();
       try {

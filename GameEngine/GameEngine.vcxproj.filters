@@ -180,6 +180,9 @@
     <ClInclude Include="src\model\CoordArrowsModel.h">
       <Filter>Headerdateien\model</Filter>
     </ClInclude>
+    <ClInclude Include="src\model\AudioSourceSettings.h">
+      <Filter>Headerdateien\model</Filter>
+    </ClInclude>
     <ClInclude Include="src\model\InstanceSettings.h">
       <Filter>Headerdateien\model</Filter>
     </ClInclude>
@@ -501,6 +504,9 @@
       <Filter>Quelldateien\octree</Filter>
     </ClCompile>
     <ClCompile Include="src\tools\AABB.cpp">
+      <Filter>Quelldateien\tools</Filter>
+    </ClCompile>
+    <ClCompile Include="src\tools\Miniaudio.cpp">
       <Filter>Quelldateien\tools</Filter>
     </ClCompile>
     <ClCompile Include="src\tools\AudioManager.cpp">

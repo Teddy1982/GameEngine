@@ -1,79 +1,80 @@
 #pragma once
 
+#include <functional>
+#include <memory>
+#include <string_view>
+#include "../model/AudioSourceSettings.h"
 #include <string>
 #include <vector>
-#include <unordered_map>
-#include <functional>
 
-#include <SDL.h>
-#include <SDL_mixer.h>
+class AssimpInstance;
+class Camera;
+class PhysXWorld;
 
+// Main/game thread only. The audio device pulls from miniaudio's graph on its own thread.
 class AudioManager {
-  public:
-    bool init();
-    bool isInitialized();
+public:
+  enum class SourceState { stopped, queued, playing, loadFailed };
 
-    bool loadMusicFromFolder(std::string folderName, std::string extension);
+  AudioManager();
+  ~AudioManager();
+  bool init();
+  bool isInitialized() const;
+  void cleanup();
 
-    bool loadMusicTitle(std::string fileName);
-    std::vector<std::string> getPlayList();
-    void shuffleMusicTitles();
-    void clearAllMusic();
+  void updateScene(const std::vector<std::shared_ptr<AssimpInstance>>& instances, Camera& camera,
+                   const PhysXWorld& physics, float deltaTime, bool playing);
+  using SurfaceLookup = std::function<const AudioSurface*(int)>;
+  void setSoundAssets(const SoundAssetMap& assets);
+  void setSurfaceLookup(SurfaceLookup lookup);
+  // Dispatch a custom event, including manually triggered animation events.
+  bool emitEvent(const std::shared_ptr<AssimpInstance>& instance, std::string_view event);
+  bool hasFootstepBinding(const AssimpInstance& instance) const;
+  void clearScene();
+  // Queues a named source (restarts if playing). Check getSourceState() after the next update.
+  bool playSource(const std::shared_ptr<AssimpInstance>& instance, const std::string& name);
+  void stopSource(const AssimpInstance& instance, const std::string& name);
+  SourceState getSourceState(const AssimpInstance& instance, const std::string& name) const;
+  // Runtime gain override (linear 0..2), before distance/occlusion and bus gain.
+  bool setSourceVolume(const std::shared_ptr<AssimpInstance>& instance, const std::string& name, float gain);
+  void resetSourceVolume(const AssimpInstance& instance, const std::string& name);
 
-    void setMusicVolume(int volume);
-    int getMusicVolume();
-    void setSoundVolume(int volume);
-    int getSoundVolume();
+  bool loadMusicFromFolder(std::string folderName, std::string extension);
+  bool loadMusicTitle(std::string fileName);
+  std::vector<std::string> getPlayList() const;
+  void shuffleMusicTitles();
+  void clearAllMusic();
+  void setMusicVolume(int volume);
+  int getMusicVolume() const;
+  void setSoundVolume(int volume);
+  int getSoundVolume() const;
+  void setDialogVolume(int volume);
+  int getDialogVolume() const;
+  void playRandomMusic();
+  void playTitle(std::string title);
+  void playNextTitle();
+  void playPrevTitle();
+  void pauseMusic(bool pauseOrResume);
+  void stopMusic();
+  std::string getCurrentTitle() const;
+  bool isMusicPaused() const;
+  bool isMusicPlaying() const;
+  void updateMusic();
 
-    void playRandomMusic();
-    void playTitle(std::string title);
-    void playNextTitle();
-    void playPrevTitle();
-    void pauseMusic(bool pauseOrResume);
-    void stopMusic();
+  bool loadWalkFootsteps(std::string fileName);
+  void playWalkFootsteps(bool looping = true);
+  bool loadRunFootsteps(std::string fileName);
+  void playRunFootsteps(bool looping = true);
+  void stopFootsteps();
 
-    std::string getCurrentTitle();
-
-    bool isMusicPaused();
-    bool isMusicPlaying();
-
-    bool loadWalkFootsteps(std::string fileName);
-    void playWalkFootsteps(bool looping = true);
-
-    bool loadRunFootsteps(std::string fileName);
-    void playRunFootsteps(bool looping = true);
-
-    void stopFootsteps();
-
-    void cleanup();
-
-  private:
-    bool mInitialized = false;
-    bool mMusicPlaying = false;
-    bool mMusicPaused = false;
-    bool mMusicAvailable = false;
-    bool mWalkFootstepsAvailable = false;
-    bool mRunFootstepsAvailable = false;
-    bool mWalkFootstepsPlaying = false;
-    bool mRunFootstepsPlaying = false;
-
-    int mMusicVolume = 64;
-    int mSoundVolume = 24;
-
-    std::vector<std::string> mPlayList{};
-    std::unordered_map<std::string, Mix_Music*> mMusicTitles{};
-
-    Mix_Chunk* mWalkFootsteps = nullptr;
-    Mix_Chunk* mRunFootsteps = nullptr;
-    int mSoundChannel = -1;
-
-    int mPlayListPosition = 0;
-
-    void doPlayMusic();
-
-    void musicFinishedCallback();
-
-    /* ugly hack to work with a C-style callback */
-    static AudioManager* mCurrentManager;
-    static void staticMusicFinshedCallback();
+private:
+  void updateEvents(const std::vector<std::shared_ptr<AssimpInstance>>& instances, const PhysXWorld& physics,
+                    float deltaTime, const SurfaceLookup& surfaceAt);
+  struct State;
+  std::unique_ptr<State> mState;
+  int mMusicVolume = 64;
+  int mSoundVolume = 24;
+  int mDialogVolume = 128;
+  void doPlayMusic(int step);
+  void playFootsteps(bool run, bool looping);
 };
