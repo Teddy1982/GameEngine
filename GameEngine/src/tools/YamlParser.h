@@ -28,6 +28,9 @@ class YamlParser {
     std::vector<ExtendedBehaviorData> getBehaviorData();
     std::vector<LevelSettings> getLevelConfigs();
     SoundAssetMap getSoundAssets();
+    AudioMixSettings getAudioMixSettings() const;
+    std::vector<PointLight> getPointLights();
+    bool isEmptySequence(const std::string& key) const;
 
     int getSelectedModelNum();
     int getSelectedInstanceNum();
@@ -51,6 +54,7 @@ class YamlParser {
     int getIKNumIterations();
     bool getNavEnabled();
     bool getSkyboxEnabled();
+    std::string getSkyboxFile() const;
     float getFogDensity();
     float getLightSourceAngleEastWest();
     float getLightSourceAngleNorthSouth();

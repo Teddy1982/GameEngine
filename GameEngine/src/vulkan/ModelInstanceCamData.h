@@ -22,6 +22,7 @@ class AudioManager;
 
 struct ModelInstanceCamData {
   SoundAssetMap micSoundAssets;
+  AudioMixSettings micAudioMix;
   AudioManager* micAudioManager = nullptr; // Owned by Window.
   std::vector<std::shared_ptr<AssimpModel>> micModelList{};
   int micSelectedModel = 0;
@@ -78,6 +79,7 @@ struct ModelInstanceCamData {
 
   loadSaveCallback micSaveConfigCallbackFunction;
   loadSaveCallback micLoadConfigCallbackFunction;
+  loadSaveCallback micLoadSkyboxCallbackFunction;
 
   newConfigCallback micNewConfigCallbackFunction;
   setConfigDirtyCallback micSetConfigDirtyCallbackFunction;
@@ -123,14 +125,10 @@ struct ModelInstanceCamData {
   playPrevMusicTrackCallback micPlayPrevMusicTrackCallbackFunction;
   playMusicTitleCallback micPlayMusicTitleCallbackFunction;
 
-  setMusicVolumeCallback micSetMusicVolumeCallbackFunction;
-  getMusicVolumeCallback micGetMusicVolumeCallbackFunction;
 
   getMusicPlayListCallback micGetMusicPlayListCallbackFunction;
   getMusicCurrentTrackCallback micGetMusicCurrentTrackCallbackFunction;
 
-  setSoundEffectsVolumeCallback micSetSoundEffectsVolumeCallbackFunction;
-  getSoundEffectsVolumeCallback micGetSoundEffectsVolumeCallbackFunction;
 
   playWalkFootstepCallback micPlayWalkFootstepCallbackFunction;
   playRunFootstepCallback micPlayRunFootstepCallbackFunction;

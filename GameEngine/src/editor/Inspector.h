@@ -141,7 +141,6 @@ public:
 
     int mSelectedNavTarget = 0;
 
-    int mCurrentPlaylistPos = 0;
 
     static int nameInputFilter(ImGuiInputTextCallbackData* data);
 

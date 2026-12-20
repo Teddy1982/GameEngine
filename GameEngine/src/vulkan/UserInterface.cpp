@@ -30,10 +30,9 @@
 
 #include "imgui_internal.h"
 
-bool UserInterface::init(VkRenderData& renderData, ModelInstanceCamData& modInstCamData, VkTextureData& skyBoxTexture) {
+bool UserInterface::init(VkRenderData& renderData, ModelInstanceCamData& modInstCamData) {
   this->renderData = &renderData;
   this->modInstCamData = &modInstCamData;
-  this->skyboxTexture = &skyBoxTexture;
     
   IMGUI_CHECKVERSION();
 
@@ -91,7 +90,7 @@ bool UserInterface::init(VkRenderData& renderData, ModelInstanceCamData& modInst
   //=======================================================================================================
    //=======================================================================================================
 
-  if (!ImGui_ImplVulkan_Init(&imguiIinitInfo, this->renderData->rdRenderpass)) {
+  if (!ImGui_ImplVulkan_Init(&imguiIinitInfo, this->renderData->rdImGuiRenderpass)) {
       Logger::log(1, "%s error: could not init ImGui for Vulkan \n", __FUNCTION__);
       return false;
   }
@@ -197,6 +196,124 @@ namespace {
 }
 #endif
 
+void UserInterface::createPointLightsWindow() {
+    if (!mPointLightsWindowOpen) return;
+
+    const auto drawFields = [](PointLight& light) {
+        bool changed = ImGui::DragFloat3("Position (X, Y, Z)", glm::value_ptr(light.position), 0.1f);
+        changed |= ImGui::ColorEdit3("Color", glm::value_ptr(light.color));
+        changed |= ImGui::DragFloat("Intensity", &light.intensity, 0.05f, 0.0f,
+            (std::numeric_limits<float>::max)(), "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        changed |= ImGui::DragFloat("Range", &light.range, 0.1f, 0.01f,
+            (std::numeric_limits<float>::max)(), "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        return changed;
+    };
+
+    auto& lights = renderData->rdPointLights;
+    bool sceneChanged = false;
+    ImGui::SetNextWindowSize(ImVec2(390.0f, 380.0f), ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("Point Lights", &mPointLightsWindowOpen)) {
+        ImGui::TextUnformatted("New point light");
+        ImGui::PushID("NewLight");
+        drawFields(mNewPointLight);
+        ImGui::PopID();
+
+        ImGui::BeginDisabled(lights.size() >= MaxPointLights || !mNewPointLight.isValid());
+        if (ImGui::Button("Add to Scene")) {
+            lights.push_back(mNewPointLight);
+            sceneChanged = true;
+        }
+        ImGui::EndDisabled();
+        if (lights.size() >= MaxPointLights) {
+            ImGui::TextDisabled("Point light limit reached.");
+        }
+
+        ImGui::Separator();
+        ImGui::Text("Scene lights: %zu / %zu", lights.size(), MaxPointLights);
+        for (std::size_t i = 0; i < lights.size(); ++i) {
+            ImGui::PushID(static_cast<int>(i));
+            bool remove = false;
+            const std::string label = "Point Light " + std::to_string(i + 1);
+            if (ImGui::CollapsingHeader(label.c_str())) {
+                PointLight edited = lights[i];
+                if (drawFields(edited) && edited.isValid()) {
+                    lights[i] = edited;
+                    sceneChanged = true;
+                }
+                remove = ImGui::Button("Remove from Scene");
+            }
+            ImGui::PopID();
+            if (remove) {
+                lights.erase(lights.begin() + i);
+                sceneChanged = true;
+                break;
+            }
+        }
+    }
+    ImGui::End();
+    if (sceneChanged) modInstCamData->micSetConfigDirtyCallbackFunction(true);
+}
+
+void UserInterface::createSsaoWindow() {
+    if (!mSsaoWindowOpen) return;
+
+    ImGui::SetNextWindowSize(ImVec2(430.0f, 530.0f), ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("SSAO###CacaoSettings", &mSsaoWindowOpen)) {
+        ImGui::TextUnformatted("AMD FidelityFX CACAO");
+        auto& options = renderData->rdSsao;
+        auto& settings = options.settings;
+        ImGui::BeginDisabled(!renderData->rdSsaoSupported);
+        if (ImGui::Checkbox("Enable SSAO", &options.enabled) && !options.enabled) renderData->rdSsaoStatus = nullptr;
+        ImGui::Checkbox("Show occlusion only", &options.showOcclusion);
+        ImGui::Checkbox("Half-resolution SSAO", &options.downsampled);
+        if (renderData->rdSsaoStatus) ImGui::TextWrapped("%s", renderData->rdSsaoStatus);
+        ImGui::Separator();
+
+        int quality = settings.qualityLevel;
+        if (ImGui::Combo("Quality", &quality, "Lowest\0Low\0Medium\0High\0Highest (adaptive)\0")) {
+            settings.qualityLevel = static_cast<FFX_CACAO_Quality>(quality);
+        }
+        const auto drag = [](const char* label, float& value, float step, float low, float high, const char* format = "%.2f") {
+            float edited = value;
+            if (ImGui::DragFloat(label, &edited, step, low, high, format, ImGuiSliderFlags_AlwaysClamp) && std::isfinite(edited)) {
+                value = edited;
+            }
+        };
+        drag("Radius", settings.radius, 0.05f, 0.01f, 100000.0f);
+        drag("Shadow multiplier", settings.shadowMultiplier, 0.02f, 0.0f, 5.0f);
+        drag("Shadow power", settings.shadowPower, 0.02f, 0.5f, 5.0f);
+        drag("Shadow clamp", settings.shadowClamp, 0.01f, 0.0f, 1.0f);
+        drag("Horizon angle threshold", settings.horizonAngleThreshold, 0.002f, 0.0f, 0.2f, "%.3f");
+        drag("Detail shadow strength", settings.detailShadowStrength, 0.02f, 0.0f, 5.0f);
+
+        if (ImGui::CollapsingHeader("Advanced")) {
+            bool generateNormals = settings.generateNormals != FFX_CACAO_FALSE;
+            if (ImGui::Checkbox("Reconstruct normals from depth", &generateNormals)) settings.generateNormals = generateNormals;
+            drag("Fade out start", settings.fadeOutFrom, 0.5f, 0.0f, settings.fadeOutTo - 0.01f);
+            drag("Fade out end", settings.fadeOutTo, 0.5f, settings.fadeOutFrom + 0.01f, 100000.0f);
+            int blur = static_cast<int>(settings.blurPassCount);
+            if (ImGui::SliderInt("Blur passes", &blur, 0, 8, "%d", ImGuiSliderFlags_AlwaysClamp)) settings.blurPassCount = blur;
+            drag("Edge sharpness", settings.sharpness, 0.01f, 0.0f, 1.0f);
+            ImGui::BeginDisabled(settings.qualityLevel != FFX_CACAO_QUALITY_HIGHEST);
+            drag("Adaptive quality limit", settings.adaptiveQualityLimit, 0.01f, 0.0f, 1.0f);
+            ImGui::EndDisabled();
+            drag("Sample rotation (rad)", settings.temporalSupersamplingAngleOffset, 0.01f, 0.0f, 3.14159265f);
+            drag("Sample radius scale", settings.temporalSupersamplingRadiusOffset, 0.01f, 0.01f, 2.0f);
+            ImGui::BeginDisabled(!options.downsampled);
+            drag("Bilateral sigma squared", settings.bilateralSigmaSquared, 0.05f, 0.0001f, 10000.0f, "%.4f");
+            drag("Bilateral similarity sigma", settings.bilateralSimilarityDistanceSigma, 0.001f, 0.0001f, 10000.0f, "%.4f");
+            ImGui::EndDisabled();
+        }
+        if (ImGui::Button("Reset CACAO settings")) {
+            settings = SsaoOptions{}.settings;
+            options.downsampled = true;
+            options.showOcclusion = false;
+        }
+        ImGui::EndDisabled();
+    }
+    ImGui::End();
+}
+
 void UserInterface::createSettingsWindow() {
     ImGuiIO& io = ImGui::GetIO();
     ImGuiWindowFlags imguiWindowFlags = 0;
@@ -219,9 +336,7 @@ void UserInterface::createSettingsWindow() {
         if (ImGui::BeginMenu("File")) {
             ImGui::MenuItem("New Config", "CTRL+N", &renderData->rdNewConfigRequest);
             ImGui::MenuItem("Load Config", "CTRL+L", &renderData->rdLoadConfigRequest);
-            ImGui::BeginDisabled(modInstCamData->micModelList.size() == 1);
             ImGui::MenuItem("Save Config", "CTRL+S", &renderData->rdSaveConfigRequest);
-            ImGui::EndDisabled();
             ImGui::MenuItem("Exit", "CTRL+Q", &renderData->rdRequestApplicationExit);
             ImGui::EndMenu();
         }
@@ -252,6 +367,22 @@ void UserInterface::createSettingsWindow() {
             ImGui::EndMenu();
         }
 
+        if (ImGui::BeginMenu("Lighting", renderData->rdApplicationMode == appMode::edit && !mHideEditor)) {
+            if (ImGui::MenuItem("Add Point Light...")) {
+                if (!mPointLightsWindowOpen) {
+                    mNewPointLight = PointLight{};
+                    const auto cameraIndex = static_cast<std::size_t>(modInstCamData->micSelectedCamera);
+                    if (cameraIndex < modInstCamData->micCameras.size()) {
+                        const auto& camera = modInstCamData->micCameras[cameraIndex];
+                        mNewPointLight.position = camera->getWorldPosition() + camera->mViewDirection * 5.0f;
+                    }
+                }
+                mPointLightsWindowOpen = true;
+                ImGui::SetWindowFocus("Point Lights");
+            }
+            ImGui::EndMenu();
+        }
+
         if (ImGui::BeginMenu("Controls")) {
             ImGui::MenuItem("Controls...", nullptr, &mControlsWindowOpen);
             ImGui::EndMenu();
@@ -263,7 +394,14 @@ void UserInterface::createSettingsWindow() {
             ImGui::MenuItem("Level Settings", nullptr, &mShowLevelSettings);
             ImGui::MenuItem("Show Loaded Levels", nullptr, &mLoadedLevels);
             ImGui::MenuItem("Show GameObjects", nullptr, &mShowGameObjects);
-            ImGui::MenuItem("Draw Skybox", nullptr, &mDrawSkybox);
+            if (ImGui::MenuItem("Draw Skybox", nullptr, &renderData->rdDrawSkybox, !renderData->rdSkyboxFile.empty())) {
+                modInstCamData->micSetConfigDirtyCallbackFunction(true);
+            }
+            ImGui::MenuItem("Point Light Markers", nullptr, &renderData->rdDrawPointLightMarkers);
+            if (ImGui::MenuItem("SSAO", nullptr, mSsaoWindowOpen)) {
+                mSsaoWindowOpen = true;
+                ImGui::SetWindowFocus("SSAO###CacaoSettings");
+            }
             ImGui::EndMenu();
         }
 
@@ -279,6 +417,12 @@ void UserInterface::createSettingsWindow() {
         }
         ImGui::EndMainMenuBar();
     }
+
+    if (renderData->rdApplicationMode == appMode::edit && !mHideEditor) {
+        createPointLightsWindow();
+    }
+
+    createSsaoWindow();
 
     /* application exit */
     if (renderData->rdRequestApplicationExit) {
@@ -568,34 +712,26 @@ void UserInterface::createSettingsWindow() {
         config.flags = ImGuiFileDialogFlags_Modal;
         ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
         ImGuiFileDialog::Instance()->OpenDialog("ChooseSkyboxFile", "Choose Skybox File",
-            "Supported Level Files{.png,.jpg,.jpeg,.tga}", config);
+            "Skybox Images{.png,.jpg,.jpeg,.tga}", config);
     }
 
+    bool skyboxLoadFailed = false;
     if (ImGuiFileDialog::Instance()->Display("ChooseSkyboxFile")) {
         if (ImGuiFileDialog::Instance()->IsOk()) {
-
-            std::string filePathName = ImGuiFileDialog::Instance()->GetFilePathName();
-
-            /* try to construct a relative path */
-            std::filesystem::path currentPath = std::filesystem::current_path();
-            std::string relativePath = std::filesystem::relative(filePathName, currentPath).generic_string();
-
-            if (!relativePath.empty()) {
-                filePathName = relativePath;
-            }
-            /* Windows does understand forward slashes, but std::filesystem preferres backslashes... */
-            std::replace(filePathName.begin(), filePathName.end(), '\\', '/');
-
-            if (!Texture::loadCubemapTexture(*renderData, *skyboxTexture, filePathName, false)) {
-                mSkyboxValid = false;
-                Logger::log(1, "%s error: could not load skybox texture '%s'\n", __FUNCTION__, filePathName.c_str());
-            }
-            else {
-                mSkyboxValid = true;
-                mDrawSkybox = true;
-            }
+            const auto file = ImGuiFileDialog::Instance()->GetFilePathName();
+            const std::filesystem::path selected(std::u8string(file.begin(), file.end()));
+            std::error_code error;
+            const auto relative = std::filesystem::relative(selected, error);
+            const auto path = (error || relative.empty() ? selected : relative).generic_u8string();
+            skyboxLoadFailed = !modInstCamData->micLoadSkyboxCallbackFunction(std::string(path.begin(), path.end()));
         }
         ImGuiFileDialog::Instance()->Close();
+    }
+    if (skyboxLoadFailed) ImGui::OpenPopup("Skybox Load Error");
+    if (ImGui::BeginPopupModal("Skybox Load Error", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted("Could not load the skybox. Choose a valid cubemap cross image.");
+        if (ImGui::Button("OK")) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
     }
 
     /* show help text */
@@ -703,12 +839,6 @@ void UserInterface::createSettingsWindow() {
         createFrameLevel();
     }
 
-    if (mDrawSkybox && mSkyboxValid) {
-        renderData->rdDrawSkybox = true;
-    }
-    else {
-        renderData->rdDrawSkybox = false;
-    }
 }
 
 void UserInterface::hideMouse(bool hide) {

@@ -7,7 +7,7 @@ bool SelectionFramebuffer::init(VkRenderData &renderData) {
 
   for (unsigned int i = 0; i < renderData.rdSwapchainImageViews.size(); ++i) {
     std::vector<VkImageView> attachments = { renderData.rdSwapchainImageViews.at(i),
-      renderData.rdSelectionImageView, renderData.rdDepthImageView };
+      renderData.rdSelectionImageView, renderData.rdDepthImageView, renderData.rdSceneNormalView };
 
     VkFramebufferCreateInfo FboInfo{};
     FboInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
@@ -85,8 +85,8 @@ float SelectionFramebuffer::getPixelValueFromPos(VkRenderData& renderData, unsig
   srcLayoutTransferBarrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
   srcLayoutTransferBarrier.image = renderData.rdSelectionImage;
   srcLayoutTransferBarrier.subresourceRange = layoutTransferRange;
-  srcLayoutTransferBarrier.srcAccessMask = 0;
-  srcLayoutTransferBarrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+  srcLayoutTransferBarrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+  srcLayoutTransferBarrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
 
   /* copy selection image to local image */
   VkImageCopy imageCopyRegion{};
@@ -110,7 +110,7 @@ float SelectionFramebuffer::getPixelValueFromPos(VkRenderData& renderData, unsig
 
   vkCmdPipelineBarrier(readbackCommandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
     0, 0, nullptr, 0, nullptr, 1, &layoutTransferBarrier);
-  vkCmdPipelineBarrier(readbackCommandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+  vkCmdPipelineBarrier(readbackCommandBuffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
     0, 0, nullptr, 0, nullptr, 1, &srcLayoutTransferBarrier);
   vkCmdCopyImage(readbackCommandBuffer, renderData.rdSelectionImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
     readbackImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &imageCopyRegion);

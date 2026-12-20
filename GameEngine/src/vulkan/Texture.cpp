@@ -1,4 +1,5 @@
 #include <cstring>
+#define STBI_WINDOWS_UTF8
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb_image.h>
 
@@ -421,7 +422,12 @@ bool Texture::loadCubemapTexture(VkRenderData& renderData, VkTextureData& texDat
     return false;
   }
 
-  VkDeviceSize imageSize = texWidth * texHeight * 4;
+  if (texWidth % 4 != 0 || texHeight % 3 != 0 || texWidth / 4 != texHeight / 3) {
+    Logger::log(1, "%s error: '%s' is not a 4x3 cubemap cross with square faces\n", __FUNCTION__, textureFilename.c_str());
+    stbi_image_free(textureData);
+    return false;
+  }
+  const VkDeviceSize imageSize = static_cast<VkDeviceSize>(texWidth) * texHeight * 4;
 
   /* staging buffer */
   VkBufferCreateInfo stagingBufferInfo{};
@@ -438,6 +444,7 @@ bool Texture::loadCubemapTexture(VkRenderData& renderData, VkTextureData& texDat
   VkResult result = vmaCreateBuffer(renderData.rdAllocator, &stagingBufferInfo, &stagingAllocInfo, &stagingBuffer,  &stagingBufferAlloc, nullptr);
   if (result != VK_SUCCESS) {
     Logger::log(1, "%s error: could not allocate texture staging buffer via VMA (error: %i)\n", __FUNCTION__, result);
+    stbi_image_free(textureData);
     return false;
   }
 
@@ -445,18 +452,22 @@ bool Texture::loadCubemapTexture(VkRenderData& renderData, VkTextureData& texDat
   result = vmaMapMemory(renderData.rdAllocator, stagingBufferAlloc, &uploadData);
   if (result != VK_SUCCESS) {
     Logger::log(1, "%s error: could not map texture memory (error: %i)\n", __FUNCTION__, result);
+    vmaDestroyBuffer(renderData.rdAllocator, stagingBuffer, stagingBufferAlloc);
+    stbi_image_free(textureData);
     return false;
   }
   std::memcpy(uploadData, textureData, imageSize);
-  vmaUnmapMemory(renderData.rdAllocator, stagingBufferAlloc);
   vmaFlushAllocation(renderData.rdAllocator, stagingBufferAlloc, 0, imageSize);
+  vmaUnmapMemory(renderData.rdAllocator, stagingBufferAlloc);
 
   stbi_image_free(textureData);
 
   VkTextureStagingBuffer stagingData = { stagingBuffer, stagingBufferAlloc };
 
   /* Cube Map is a cross, so single image width is 1/4, height is 1/3 */
-  if (!uploadCubemapToGPU(renderData, texData, stagingData, static_cast<uint32_t>(texWidth / 4), static_cast<uint32_t>(texHeight / 3))) {
+  const bool uploaded = uploadCubemapToGPU(renderData, texData, stagingData, texWidth / 4, texHeight / 3);
+  vmaDestroyBuffer(renderData.rdAllocator, stagingBuffer, stagingBufferAlloc);
+  if (!uploaded) {
     Logger::log(1, "%s error: could not load texture '%s'\n", __FUNCTION__, textureFilename.c_str());
     return false;
   }
@@ -578,6 +589,7 @@ bool Texture::uploadCubemapToGPU(VkRenderData& renderData, VkTextureData& texDat
   secondBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
 
   VkCommandBuffer uploadCommandBuffer = CommandBuffer::createSingleShotBuffer(renderData, renderData.rdCommandPool);
+  if (!uploadCommandBuffer) return false;
 
   vkCmdPipelineBarrier(uploadCommandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
     0, 0, nullptr, 0, nullptr, 1, &firstBarrier);
@@ -589,7 +601,6 @@ bool Texture::uploadCubemapToGPU(VkRenderData& renderData, VkTextureData& texDat
     0, 0, nullptr, 0, nullptr, 1, &secondBarrier);
 
   bool commandResult = CommandBuffer::submitSingleShotBuffer(renderData, renderData.rdCommandPool, uploadCommandBuffer, renderData.rdGraphicsQueue);
-  vmaDestroyBuffer(renderData.rdAllocator, stagingData.stagingBuffer, stagingData.stagingBufferAlloc);
 
   if (!commandResult) {
     Logger::log(1, "%s error: could not submit texture transfer commands\n", __FUNCTION__);
@@ -678,8 +689,11 @@ bool Texture::uploadCubemapToGPU(VkRenderData& renderData, VkTextureData& texDat
 }
 
 void Texture::cleanup(VkRenderData &renderData, VkTextureData &texData) {
-  vkFreeDescriptorSets(renderData.rdVkbDevice.device, renderData.rdDescriptorPool, 1, &texData.descriptorSet);
+  if (texData.descriptorSet) {
+    vkFreeDescriptorSets(renderData.rdVkbDevice.device, renderData.rdDescriptorPool, 1, &texData.descriptorSet);
+  }
   vkDestroySampler(renderData.rdVkbDevice.device, texData.sampler, nullptr);
   vkDestroyImageView(renderData.rdVkbDevice.device, texData.imageView, nullptr);
-  vmaDestroyImage(renderData.rdAllocator, texData.image, texData.imageAlloc);
+  if (texData.image) vmaDestroyImage(renderData.rdAllocator, texData.image, texData.imageAlloc);
+  texData = {};
 }

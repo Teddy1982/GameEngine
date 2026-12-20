@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <fstream>
 #include <tuple>
 
@@ -521,6 +522,18 @@ std::vector<ExtendedBehaviorData> YamlParser::getBehaviorData() {
   return behaviorData;
 }
 
+AudioMixSettings YamlParser::getAudioMixSettings() const {
+  AudioMixSettings mix;
+  const auto node = mYamlNode["audio-mix"];
+  if (!node || !node.IsMap()) return mix;
+  mix.musicVolume = std::clamp(node["music-volume"].as<int>(mix.musicVolume), 0, 128);
+  mix.soundVolume = std::clamp(node["sound-volume"].as<int>(mix.soundVolume), 0, 128);
+  mix.dialogVolume = std::clamp(node["dialog-volume"].as<int>(mix.dialogVolume), 0, 128);
+  const auto track = node["selected-music-track"];
+  if (track && track.IsScalar()) mix.selectedMusicTrack = track.Scalar();
+  return mix;
+}
+
 SoundAssetMap YamlParser::getSoundAssets() {
   const YAML::Node& root = mYamlNode;
   const auto node = root["sound-assets"];
@@ -957,6 +970,13 @@ bool YamlParser::getSkyboxEnabled() {
   return skyboxEnabled;
 }
 
+std::string YamlParser::getSkyboxFile() const {
+  const auto settings = mYamlNode["settings"];
+  if (!settings || !settings.IsMap()) return {};
+  const auto file = settings["skybox-file"];
+  return file && file.IsScalar() ? file.Scalar() : std::string{};
+}
+
 float YamlParser::getFogDensity() {
   float density = 0.0f;
   if (!hasKey("settings")) {
@@ -1065,6 +1085,43 @@ glm::vec3 YamlParser::getLightSourceColor() {
   }
 
   return lightCol;
+}
+
+std::vector<PointLight> YamlParser::getPointLights() {
+  std::vector<PointLight> lights;
+  if (!hasKey("point-lights")) return lights;
+
+  const auto entries = mYamlNode["point-lights"];
+  if (!entries.IsSequence()) {
+    Logger::log(1, "%s: expected a sequence in '%s'\n", __FUNCTION__, mYamlFileName.c_str());
+    return lights;
+  }
+  for (const auto& entry : entries) {
+    if (lights.size() == MaxPointLights) {
+      Logger::log(1, "%s: point light limit reached in '%s'\n", __FUNCTION__, mYamlFileName.c_str());
+      break;
+    }
+    try {
+      PointLight light;
+      light.position = entry["position"].as<glm::vec3>();
+      light.color = entry["color"].as<glm::vec3>();
+      light.intensity = entry["intensity"].as<float>();
+      light.range = entry["range"].as<float>();
+      if (light.isValid()) {
+        lights.push_back(light);
+        continue;
+      }
+    } catch (const YAML::Exception&) {
+      // A malformed entry should not prevent loading the remaining lights.
+    }
+    Logger::log(1, "%s: skipping invalid point light in '%s'\n", __FUNCTION__, mYamlFileName.c_str());
+  }
+  return lights;
+}
+
+bool YamlParser::isEmptySequence(const std::string& key) const {
+  const auto entries = mYamlNode[key];
+  return entries.IsDefined() && entries.IsSequence() && entries.size() == 0;
 }
 
 bool YamlParser::getTimeOfDayEnabled() {
@@ -1190,6 +1247,9 @@ bool YamlParser::createConfigFile(VkRenderData renderData, ModelInstanceCamData 
   mYamlEmit << YAML::Value << renderData.rdEnableNavigation;
   mYamlEmit << YAML::Key << "skybox-enabled";
   mYamlEmit << YAML::Value << renderData.rdDrawSkybox;
+  if (!renderData.rdSkyboxFile.empty()) {
+    mYamlEmit << YAML::Key << "skybox-file" << YAML::Value << renderData.rdSkyboxFile;
+  }
   mYamlEmit << YAML::Key << "fog-density";
   mYamlEmit << YAML::Value << renderData.rdFogDensity;
   mYamlEmit << YAML::Key << "light-source-angle-east-west";
@@ -1210,6 +1270,29 @@ bool YamlParser::createConfigFile(VkRenderData renderData, ModelInstanceCamData 
   mYamlEmit << YAML::EndMap;
 
   mYamlEmit << YAML::Newline;
+
+  if (!renderData.rdPointLights.empty()) {
+    mYamlEmit << YAML::BeginMap << YAML::Key << "point-lights" << YAML::Value << YAML::BeginSeq;
+    for (const auto& light : renderData.rdPointLights) {
+      mYamlEmit << YAML::BeginMap;
+      mYamlEmit << YAML::Key << "position" << YAML::Value << light.position;
+      mYamlEmit << YAML::Key << "color" << YAML::Value << light.color;
+      mYamlEmit << YAML::Key << "intensity" << YAML::Value << light.intensity;
+      mYamlEmit << YAML::Key << "range" << YAML::Value << light.range;
+      mYamlEmit << YAML::EndMap;
+    }
+    mYamlEmit << YAML::EndSeq << YAML::EndMap << YAML::Newline;
+  }
+
+  const auto& mix = modInstCamData.micAudioMix;
+  mYamlEmit << YAML::BeginMap << YAML::Key << "audio-mix" << YAML::Value << YAML::BeginMap;
+  mYamlEmit << YAML::Key << "music-volume" << YAML::Value << mix.musicVolume;
+  mYamlEmit << YAML::Key << "sound-volume" << YAML::Value << mix.soundVolume;
+  mYamlEmit << YAML::Key << "dialog-volume" << YAML::Value << mix.dialogVolume;
+  if (!mix.selectedMusicTrack.empty()) {
+    mYamlEmit << YAML::Key << "selected-music-track" << YAML::Value << mix.selectedMusicTrack;
+  }
+  mYamlEmit << YAML::EndMap << YAML::EndMap << YAML::Newline;
 
   if (!modInstCamData.micSoundAssets.empty()) {
     mYamlEmit << YAML::BeginMap << YAML::Key << "sound-assets" << YAML::Value

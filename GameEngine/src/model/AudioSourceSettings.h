@@ -6,6 +6,15 @@
 
 #include <glm/glm.hpp>
 
+struct AudioMixSettings {
+  int musicVolume = 64;
+  int soundVolume = 24;
+  int dialogVolume = 128;
+  std::string selectedMusicTrack;
+
+  bool operator==(const AudioMixSettings&) const = default;
+};
+
 struct SoundAsset {
   std::vector<std::string> files; // One variant is selected for each new playback instance.
 };

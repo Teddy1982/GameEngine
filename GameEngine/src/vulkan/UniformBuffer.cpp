@@ -18,10 +18,11 @@ bool UniformBuffer::init(VkRenderData& renderData, VkUniformBufferData &uboData)
     return false;
   }
 
+  uboData.bufferSize = sizeof(VkUploadMatrices);
   return true;
 }
 
-void UniformBuffer::uploadData(VkRenderData &renderData, VkUniformBufferData &uboData, VkUploadMatrices matrices) {
+void UniformBuffer::uploadData(VkRenderData &renderData, VkUniformBufferData &uboData, const VkUploadMatrices& matrices) {
   void* data;
   VkResult result = vmaMapMemory(renderData.rdAllocator, uboData.bufferAlloc, &data);
   if (result != VK_SUCCESS) {
@@ -29,8 +30,8 @@ void UniformBuffer::uploadData(VkRenderData &renderData, VkUniformBufferData &ub
     return;
   }
   std::memcpy(data, &matrices, sizeof(VkUploadMatrices));
-  vmaUnmapMemory(renderData.rdAllocator, uboData.bufferAlloc);
   vmaFlushAllocation(renderData.rdAllocator, uboData.bufferAlloc, 0, uboData.bufferSize);
+  vmaUnmapMemory(renderData.rdAllocator, uboData.bufferAlloc);
 
 }
 

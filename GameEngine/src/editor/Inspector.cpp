@@ -527,29 +527,29 @@ void InspectorWindow::createFrameModel() {
             std::vector<std::string> playlist = modInstCamData->micGetMusicPlayListCallbackFunction();
             bool audioInitialized = modInstCamData->micIsAudioManagerInitializedCallbackFunction();
 
-            bool playlistHasEntries = !playlist.empty();
-            if (playlistHasEntries) mCurrentPlaylistPos = std::clamp(mCurrentPlaylistPos, 0, static_cast<int>(playlist.size()) - 1);
+            auto& mix = modInstCamData->micAudioMix;
+            const bool playlistHasEntries = !playlist.empty();
+            auto selected = std::find(playlist.begin(), playlist.end(), mix.selectedMusicTrack);
+            int playlistPosition = selected == playlist.end() ? 0 : static_cast<int>(selected - playlist.begin());
             ImGui::BeginDisabled(!playlistHasEntries || !audioInitialized);
 
             bool musicPlaying = modInstCamData->micIsMusicPlayingCallbackFunction();
             bool musicPaused = modInstCamData->micIsMusicPausedCallbackFunction();
-
-            std::string currentTrack = modInstCamData->micGetMusicCurrentTrackCallbackFunction();
-            const auto& iter = std::find(playlist.begin(), playlist.end(), currentTrack);
-            if (iter != playlist.end()) {
-                mCurrentPlaylistPos = std::distance(playlist.begin(), iter);
-            }
 
             ImGui::Text("Tracks:       ");
             ImGui::SameLine();
             if (playlistHasEntries) {
                 ImGui::PushItemWidth(300.0f);
                 if (ImGui::BeginCombo("##MusicCombo",
-                    playlist.at(mCurrentPlaylistPos).c_str())) {
+                    playlist.at(playlistPosition).c_str())) {
                     for (int i = 0; i < playlist.size(); ++i) {
-                        const bool isSelected = (mCurrentPlaylistPos == i);
+                        const bool isSelected = (playlistPosition == i);
                         if (ImGui::Selectable(playlist.at(i).c_str(), isSelected)) {
-                            mCurrentPlaylistPos = i;
+                            playlistPosition = i;
+                            if (mix.selectedMusicTrack != playlist.at(i)) {
+                                mix.selectedMusicTrack = playlist.at(i);
+                                modInstCamData->micSetConfigDirtyCallbackFunction(true);
+                            }
                             modInstCamData->micPlayMusicTitleCallbackFunction(playlist.at(i));
                         }
 
@@ -565,6 +565,10 @@ void InspectorWindow::createFrameModel() {
                 ImGui::Text("No Music avialable");
             }
 
+            if (musicPlaying) {
+                ImGui::Text("Now playing: %s", modInstCamData->micGetMusicCurrentTrackCallbackFunction().c_str());
+            }
+
             ImGui::Text("Control:      ");
             ImGui::SameLine();
 
@@ -578,7 +582,7 @@ void InspectorWindow::createFrameModel() {
             ImGui::BeginDisabled(musicPlaying);
             ImGui::SameLine();
             if (ImGui::Button("Play")) {
-                modInstCamData->micPlayMusicTitleCallbackFunction(playlist.at(mCurrentPlaylistPos));
+                modInstCamData->micPlayMusicTitleCallbackFunction(playlist.at(playlistPosition));
             }
 
             ImGui::SameLine();
@@ -616,34 +620,17 @@ void InspectorWindow::createFrameModel() {
             ImGui::EndDisabled();
 
             ImGui::EndDisabled(); // Playlist controls
-            ImGui::BeginDisabled(!audioInitialized);
-            int musicVolume = modInstCamData->micGetMusicVolumeCallbackFunction();
-            ImGui::Text("Music Volume: ");
-            ImGui::SameLine();
-
-            ImGui::SliderInt("##MusicVolume", &musicVolume, 0, 128, "%d", flags);
-            if (ImGui::IsItemDeactivatedAfterEdit() || ImGui::IsItemActive()) {
-                modInstCamData->micSetMusicVolumeCallbackFunction(musicVolume);
-            }
-
-            int soundVolume = modInstCamData->micGetSoundEffectsVolumeCallbackFunction();
-            ImGui::Text("Sound Volume: ");
-            ImGui::SameLine();
-
-            ImGui::SliderInt("##SoundVolume", &soundVolume, 0, 128, "%d", flags);
-            if (ImGui::IsItemDeactivatedAfterEdit() || ImGui::IsItemActive()) {
-                modInstCamData->micSetSoundEffectsVolumeCallbackFunction(soundVolume);
-            }
-
-            if (auto* audio = modInstCamData->micAudioManager) {
-                int dialogVolume = audio->getDialogVolume();
-                ImGui::Text("Dialog Volume: ");
+            const auto volumeSlider = [&](const char* label, const char* id, int& value, auto setVolume) {
+                ImGui::TextUnformatted(label);
                 ImGui::SameLine();
-                if (ImGui::SliderInt("##DialogVolume", &dialogVolume, 0, 128, "%d", flags)) {
-                    audio->setDialogVolume(dialogVolume);
+                if (ImGui::SliderInt(id, &value, 0, 128, "%d", flags | ImGuiSliderFlags_AlwaysClamp)) {
+                    if (auto* audio = modInstCamData->micAudioManager) (audio->*setVolume)(value);
+                    modInstCamData->micSetConfigDirtyCallbackFunction(true);
                 }
-            }
-            ImGui::EndDisabled();
+            };
+            volumeSlider("Music Volume:", "##MusicVolume", mix.musicVolume, &AudioManager::setMusicVolume);
+            volumeSlider("Sound Volume:", "##SoundVolume", mix.soundVolume, &AudioManager::setSoundVolume);
+            volumeSlider("Dialog Volume:", "##DialogVolume", mix.dialogVolume, &AudioManager::setDialogVolume);
         }
 
         drawSoundAssets();
@@ -1048,7 +1035,11 @@ void InspectorWindow::createFrameModel() {
 
             ImGui::Text("Draw Skybox:    ");
             ImGui::SameLine();
-            ImGui::Checkbox("##DrawSkybox", &renderData->rdDrawSkybox);
+            ImGui::BeginDisabled(renderData->rdSkyboxFile.empty());
+            if (ImGui::Checkbox("##DrawSkybox", &renderData->rdDrawSkybox)) {
+                modInstCamData->micSetConfigDirtyCallbackFunction(true);
+            }
+            ImGui::EndDisabled();
 
             ImGui::Text("Fog Density:    ");
             ImGui::SameLine();

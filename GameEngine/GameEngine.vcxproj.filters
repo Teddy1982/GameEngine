@@ -348,6 +348,9 @@
     <ClInclude Include="src\physics\PhysicsEngine.h">
       <Filter>Headerdateien\physics</Filter>
     </ClInclude>
+    <ClInclude Include="src\vulkan\SsaoPass.h">
+      <Filter>Headerdateien</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="imgui.cpp">
@@ -617,8 +620,38 @@
     <ClCompile Include="src\physics\PhysicsEngine.cpp">
       <Filter>Quelldateien\physics</Filter>
     </ClCompile>
+    <ClCompile Include="src\vulkan\SsaoPass.cpp">
+      <Filter>Quelldateien</Filter>
+    </ClCompile>
+    <ClCompile Include="libs\FidelityFX-CACAO\src\ffx_cacao.cpp">
+      <Filter>Quelldateien</Filter>
+    </ClCompile>
+    <ClCompile Include="libs\FidelityFX-CACAO\src\ffx_cacao_impl.cpp">
+      <Filter>Quelldateien</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <None Include="shader\assimp.vert">
+      <Filter>shader</Filter>
+    </None>
+    <None Include="shader\assimp.frag">
+      <Filter>shader</Filter>
+    </None>
+    <None Include="shader\assimp_selection.vert">
+      <Filter>shader</Filter>
+    </None>
+    <None Include="shader\assimp_selection.frag">
+      <Filter>shader</Filter>
+    </None>
+    <None Include="shader\assimp_level.vert">
+      <Filter>shader</Filter>
+    </None>
+    <None Include="shader\assimp_scene.glsl">
+      <Filter>shader</Filter>
+    </None>
+    <None Include="shader\assimp_lighting.glsl">
+      <Filter>shader</Filter>
+    </None>
     <None Include="shader\assimp.frag.spv">
       <Filter>shader</Filter>
     </None>

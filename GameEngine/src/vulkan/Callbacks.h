@@ -104,14 +104,10 @@ using playMusicTitleCallback = std::function<void(std::string)>;
 using playNextMusicTrackCallback = std::function<void(void)>;
 using playPrevMusicTrackCallback = std::function<void(void)>;
 
-using setMusicVolumeCallback = std::function<void(int)>;
-using getMusicVolumeCallback = std::function<int(void)>;
 
 using getMusicPlayListCallback = std::function<std::vector<std::string>(void)>;
 using getMusicCurrentTrackCallback = std::function<std::string(void)>;
 
-using setSoundEffectsVolumeCallback = std::function<void(int)>;
-using getSoundEffectsVolumeCallback = std::function<int(void)>;
 
 using playWalkFootstepCallback = std::function<void(void)>;
 using playRunFootstepCallback = std::function<void(void)>;

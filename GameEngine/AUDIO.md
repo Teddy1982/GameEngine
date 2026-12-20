@@ -7,7 +7,7 @@
 3. Einen Typ waehlen: **3D Sound** fuer Effekte, **3D Dialog** fuer Stimmen aus der Szene, **2D Dialog** fuer positionsunabhaengige Sprache oder **2D Music** fuer Hintergrundmusik. 2D-Quellen behalten ihr Stereo-Signal.
 4. **Preview** spielt die Quelle einmal ab. **Play on entering Play mode** startet sie beim Wechsel in den Play-Modus (standardmaessig F8); **Loop** wiederholt sie dort. Die Einstellungen werden mit der Szene gespeichert. Relative Pfade beziehen sich wie andere Assets auf das Arbeitsverzeichnis der Engine.
 
-Die Playlist unter **Music & Sound** verwendet Dateien aus `assets/music`. Musik, Effekte und Dialoge haben eigene Lautstaerkeregler. Musik aus der Playlist und eine als GameObject-Quelle konfigurierte Musik koennen gleichzeitig laufen; normalerweise nur eine davon verwenden.
+Die Playlist unter **Music & Sound** verwendet Dateien aus `assets/music`. Musik, Effekte und Dialoge haben eigene Lautstaerkeregler. **Save Config** speichert alle drei Lautstaerken und den im Inspector gewaehlten Titel pro Szene. Beim Laden wird der Titel vorausgewaehlt, aber nicht automatisch abgespielt. Die Playlist wird weiterhin aus `assets/music` gelesen. Musik aus der Playlist und eine als GameObject-Quelle konfigurierte Musik koennen gleichzeitig laufen; normalerweise nur eine davon verwenden.
 
 ## Gameplay-Code
 

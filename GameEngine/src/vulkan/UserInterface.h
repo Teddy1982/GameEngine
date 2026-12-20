@@ -22,7 +22,7 @@
 
 class UserInterface {
   public:
-    bool init(VkRenderData& renderData, ModelInstanceCamData& modInstCamData, VkTextureData& skyBoxTexture);
+    bool init(VkRenderData& renderData, ModelInstanceCamData& modInstCamData);
     void hideMouse(bool hide);
 
     void createFrame();
@@ -41,6 +41,12 @@ class UserInterface {
     VkRenderData* renderData;
 
 private:
+    void createPointLightsWindow();
+    void createSsaoWindow();
+    bool mSsaoWindowOpen = false;
+    bool mPointLightsWindowOpen = false;
+    PointLight mNewPointLight;
+
     VkLineMesh mOctreeLines{};
     float mOctreeZoomFactor = 1.0f;
     glm::vec3 mOctreeRotation = glm::vec3(0.0f);
@@ -55,17 +61,14 @@ private:
     std::shared_ptr<AssimpLevel> mCurrentLevel = nullptr;
 
     bool mControlsSetting = false;
-    bool mSkyboxValid = false;
 
     bool mInstancePosWindowOpen = false;
     bool mStatusBarVisible = true;
     bool mLoadedLevels = true;
     bool mShowGameObjects = true;
     bool mShowLevelSettings = false;
-    bool mDrawSkybox = false;
 
     bool mControlsWindowOpen = false;
 
     ModelInstanceCamData* modInstCamData = nullptr;
-    VkTextureData* skyboxTexture = nullptr;
 };

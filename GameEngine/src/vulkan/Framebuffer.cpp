@@ -4,13 +4,14 @@
 bool Framebuffer::init(VkRenderData &renderData) {
 
   renderData.rdFramebuffers.resize(renderData.rdSwapchainImageViews.size());
+  renderData.rdSceneFramebuffers.resize(renderData.rdSwapchainImageViews.size());
 
   for (unsigned int i = 0; i < renderData.rdSwapchainImageViews.size(); ++i) {
     std::vector<VkImageView> attachments = { renderData.rdSwapchainImageViews.at(i), renderData.rdDepthImageView };
 
     VkFramebufferCreateInfo FboInfo{};
     FboInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-    FboInfo.renderPass = renderData.rdRenderpass;
+    FboInfo.renderPass = renderData.rdLineRenderpass;
     FboInfo.attachmentCount = static_cast<uint32_t>(attachments.size());
     FboInfo.pAttachments = attachments.data();
     FboInfo.width = renderData.rdVkbSwapchain.extent.width;
@@ -22,11 +23,24 @@ bool Framebuffer::init(VkRenderData &renderData) {
       Logger::log(1, "%s error: failed to create framebuffer %i (error: %i)\n", __FUNCTION__, i, result);
       return false;
     }
+
+    attachments.push_back(renderData.rdSceneNormalView);
+    FboInfo.renderPass = renderData.rdRenderpass;
+    FboInfo.attachmentCount = static_cast<uint32_t>(attachments.size());
+    FboInfo.pAttachments = attachments.data();
+    result = vkCreateFramebuffer(renderData.rdVkbDevice.device, &FboInfo, nullptr, &renderData.rdSceneFramebuffers.at(i));
+    if (result != VK_SUCCESS) {
+      Logger::log(1, "%s error: failed to create scene framebuffer %i (error: %i)\n", __FUNCTION__, i, result);
+      return false;
+    }
   }
   return true;
 }
 
 void Framebuffer::cleanup(VkRenderData &renderData) {
+  for (auto fb : renderData.rdSceneFramebuffers) {
+    vkDestroyFramebuffer(renderData.rdVkbDevice.device, fb, nullptr);
+  }
   for (auto &fb : renderData.rdFramebuffers) {
     vkDestroyFramebuffer(renderData.rdVkbDevice.device, fb, nullptr);
   }

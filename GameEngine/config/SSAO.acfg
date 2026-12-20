@@ -1,0 +1,163 @@
+# Application viewer config file
+version: 10.0
+
+settings:
+  selected-model: 1
+  selected-instance: 1
+  selected-camera: 1
+  selected-level: -1
+  highlight-selection: false
+  interaction-enabled: false
+  interaction-min-range: 1.5
+  interaction-max-range: 10
+  interaction-fov: 45
+  gravity-enabled: true
+  level-collision-ground-slope: 45
+  level-collision-max-stairstep-height: 3
+  inverse-kinematics-enabled: false
+  inverse-kinematics-iterations: 10
+  navigation-enabled: false
+  skybox-enabled: true
+  skybox-file: projects/demo/Assets/Textures/Skybox/skybox.jpg
+  fog-density: 0
+  light-source-angle-east-west: 40
+  light-source-angle-north-south: 90
+  light-source-intensity: 1
+  light-source-color: [1, 1, 1]
+  time-of-day-enabled: false
+  time-of-day-scaling: 10
+  time-of-day-preset: 7
+
+point-lights:
+  - position: [1.6369653, 1.649, 23.374]
+    color: [1, 1, 1]
+    intensity: 10
+    range: 10
+
+audio-mix:
+  music-volume: 64
+  sound-volume: 128
+  dialog-volume: 128
+
+levels:
+  - level-name: de_dust.glb
+    level-file: assets/level/de_dust.glb
+    position: [0, 0, 0]
+    rotation: [0, 0, 0]
+    scale: 1
+    swap-axes: false
+
+cameras:
+  - camera-name: FreeCam
+    position: [5, 5, 5]
+    view-azimuth: 17.600012
+    view-elevation: -20.200003
+    camera-type: 0
+    camera-projection: 0
+    field-of-view: 100
+  - camera-name: FreeCam1
+    position: [5.834186, 6.8413954, 6.863821]
+    view-azimuth: 195.70775
+    view-elevation: -16.800177
+    camera-type: 3
+    camera-projection: 0
+    field-of-view: 40
+
+models:
+  - model-name: Voxel.glb
+    model-file: ./projects/demo/Assets/Models/voxel/Voxel.glb
+    is-nav-target: false
+    physx:
+      body: 2
+      enabled: true
+      collide-with-level: true
+      collider: capsule
+      shape-role: simulation
+      box-min:
+        - -1.5499996
+        - 0.10000004
+        - -1.4499997
+      box-max:
+        - 1.4999996
+        - 4.9000006
+        - 1.2499999
+      sphere:
+        - 0
+        - 2.51
+        - 0
+        - 2.75
+      capsule-dimensions:
+        - 1.8499994
+        - 1.999999
+      capsule-offset:
+        - 0
+        - 2.9499981
+        - 0
+      capsule-segments:
+        - 12
+        - 24
+      mass: 1
+      hit-zones:
+        []
+    idle-walk-run-clips:
+      - 255:
+          idle-clip: 0
+          idle-clip-speed: 1
+          walk-clip: 1
+          walk-clip-speed: 4.3424
+          run-clip: 1
+          run-clip-speed: 5.0543
+    action-sequences:
+      - 0: 1
+      - 0: 2
+      - 1: 2
+    forward-speed-factor: 4
+
+node-trees:
+  []
+
+instances:
+  - model-file: Voxel.glb
+    audio-sources:
+      running:
+        file: assets/sounds/Fantozzi-SandR3.wav
+        state-loop: run
+        type: sound-3d
+        volume: 2
+        loop: false
+        play-on-start: false
+        min-distance: 5
+        max-distance: 50
+        doppler: 1
+        occlusion: true
+        offset:
+          - 0
+          - 0
+          - 0
+      walking:
+        file: assets/sounds/Fantozzi-SandL1.wav
+        state-loop: walk
+        type: sound-3d
+        volume: 2
+        loop: false
+        play-on-start: false
+        min-distance: 5
+        max-distance: 50
+        doppler: 1
+        occlusion: true
+        offset:
+          - 0
+          - 0
+          - 0
+    position: [1.9465545, 0.92787427, 20.687336]
+    rotation: [0, 0.1944641, 0]
+    scale: 0.3231
+    swap-axes: false
+    1st-anim-clip-number: 0
+    2nd-anim-clip-number: 1
+    anim-clip-speed: 1
+    anim-blend-factor: 0
+    enable-navigation: false
+    path-target-instance: -1
+    target-of-cameras:
+      - FreeCam1

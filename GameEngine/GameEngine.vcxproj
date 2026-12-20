@@ -103,6 +103,7 @@
     <ClInclude Include="src\vulkan\ShaderStorageBuffer.h" />
     <ClInclude Include="src\vulkan\SkinningPipeline.h" />
     <ClInclude Include="src\vulkan\SkyboxPipeline.h" />
+    <ClInclude Include="src\vulkan\SsaoPass.h" />
     <ClInclude Include="src\vulkan\SyncObjects.h" />
     <ClInclude Include="src\vulkan\Texture.h" />
     <ClInclude Include="src\vulkan\UniformBuffer.h" />
@@ -122,6 +123,8 @@
     <ClCompile Include="imgui_tables.cpp" />
     <ClCompile Include="imgui_widgets.cpp" />
     <ClCompile Include="imnodes.cpp" />
+    <ClCompile Include="libs\FidelityFX-CACAO\src\ffx_cacao.cpp" />
+    <ClCompile Include="libs\FidelityFX-CACAO\src\ffx_cacao_impl.cpp" />
     <ClCompile Include="Main.cpp" />
     <ClCompile Include="src\editor\GameObjectHierarchy.cpp" />
     <ClCompile Include="src\editor\Inspector.cpp" />
@@ -194,6 +197,7 @@
     <ClCompile Include="src\vulkan\ShaderStorageBuffer.cpp" />
     <ClCompile Include="src\vulkan\SkinningPipeline.cpp" />
     <ClCompile Include="src\vulkan\SkyboxPipeline.cpp" />
+    <ClCompile Include="src\vulkan\SsaoPass.cpp" />
     <ClCompile Include="src\vulkan\SyncObjects.cpp" />
     <ClCompile Include="src\vulkan\Texture.cpp" />
     <ClCompile Include="src\vulkan\UniformBuffer.cpp" />
@@ -204,6 +208,13 @@
     <ClCompile Include="VkBootstrap.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="shader\assimp.vert" />
+    <None Include="shader\assimp.frag" />
+    <None Include="shader\assimp_selection.vert" />
+    <None Include="shader\assimp_selection.frag" />
+    <None Include="shader\assimp_level.vert" />
+    <None Include="shader\assimp_scene.glsl" />
+    <None Include="shader\assimp_lighting.glsl" />
     <None Include="shader\assimp.frag.spv" />
     <None Include="shader\assimp.vert.spv" />
     <None Include="shader\assimp_groundmesh.frag.spv" />
@@ -303,11 +314,11 @@
     <LibraryPath>$(ProjectDir)libs\glfw\lib;$(VulkanSdkRoot)\Lib;$(ProjectDir)libs\yaml-cpp\lib;$(ProjectDir)libs\assimp\lib;$(LibraryPath)</LibraryPath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
-    <IncludePath>$(ProjectDir)libs\glfw\include;$(ProjectDir)libs\yaml-cpp\include;$(ProjectDir)libs\assimp\include;$(VulkanSdkRoot)\Include;$(IncludePath)</IncludePath>
+    <IncludePath>$(ProjectDir)libs\glfw\include;$(ProjectDir)libs\yaml-cpp\include;$(ProjectDir)libs\assimp\include;$(VulkanSdkRoot)\Include;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\FidelityFX-CACAO\inc;$(IncludePath)</IncludePath>
     <LibraryPath>$(ProjectDir)libs\glfw\lib;$(VulkanSdkRoot)\Lib;$(ProjectDir)libs\yaml-cpp\lib;$(ProjectDir)libs\assimp\lib;$(LibraryPath)</LibraryPath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
-    <IncludePath>$(ProjectDir)libs\glfw\include;$(ProjectDir)libs\yaml-cpp\include;$(ProjectDir)libs\assimp\include;$(VulkanSdkRoot)\Include;$(IncludePath)</IncludePath>
+    <IncludePath>$(ProjectDir)libs\glfw\include;$(ProjectDir)libs\yaml-cpp\include;$(ProjectDir)libs\assimp\include;$(VulkanSdkRoot)\Include;D:\Programmieren\VisualC++Progs\GameEngine\GameEngine\libs\FidelityFX-CACAO\inc;$(IncludePath)</IncludePath>
     <LibraryPath>$(ProjectDir)libs\glfw\lib;$(VulkanSdkRoot)\Lib;$(ProjectDir)libs\yaml-cpp\lib;$(ProjectDir)libs\assimp\lib;$(LibraryPath)</LibraryPath>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
@@ -382,7 +393,7 @@
   <ItemDefinitionGroup Condition="'$(Platform)' == 'x64'">
     <ClCompile>
       <AdditionalIncludeDirectories>$(PhysXSdkDir)\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>GAMEENGINE_PHYSX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>GAMEENGINE_PHYSX;FFX_CACAO_ENABLE_VULKAN;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <Link>
       <AdditionalLibraryDirectories>$(PhysXConfigDir)\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>

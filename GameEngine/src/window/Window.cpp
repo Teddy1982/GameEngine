@@ -107,12 +107,8 @@ bool Window::init(int width, int height, std::string title) {
   rendererMICData.micGetMusicCurrentTrackCallbackFunction = [this]() { return mAudioManager.getCurrentTitle(); };
   rendererMICData.micPlayNextMusicTrackCallbackFunction = [this]() { mAudioManager.playNextTitle(); };
   rendererMICData.micPlayPrevMusicTrackCallbackFunction = [this]() { mAudioManager.playPrevTitle(); };
-  rendererMICData.micSetMusicVolumeCallbackFunction = [this](int volume) { mAudioManager.setMusicVolume(volume); };
-  rendererMICData.micGetMusicVolumeCallbackFunction = [this]() { return mAudioManager.getMusicVolume(); };
   rendererMICData.micPlayMusicTitleCallbackFunction = [this](std::string title) { mAudioManager.playTitle(title); };
 
-  rendererMICData.micSetSoundEffectsVolumeCallbackFunction = [this](int volume) { mAudioManager.setSoundVolume(volume); };
-  rendererMICData.micGetSoundEffectsVolumeCallbackFunction = [this]() { return mAudioManager.getSoundVolume(); };
   rendererMICData.micPlayWalkFootstepCallbackFunction = [this]() { mAudioManager.playWalkFootsteps(); };
   rendererMICData.micPlayRunFootstepCallbackFunction = [this]() { mAudioManager.playRunFootsteps(); };
   rendererMICData.micStopFootstepCallbackFunction = [this]() { mAudioManager.stopFootsteps(); };

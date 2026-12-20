@@ -21,6 +21,7 @@
 #include "../tools/Timer.h"
 #include "Texture.h"
 #include "UniformBuffer.h"
+#include "SsaoPass.h"
 #include "VertexBuffer.h"
 #include "ShaderStorageBuffer.h"
 #include "../tools/CameraSettings.h"
@@ -137,6 +138,7 @@ class VkRenderer {
     VkPushConstants mModelData{};
     VkComputePushConstants mComputeModelData{};
     VkUniformBufferData mPerspectiveViewMatrixUBO{};
+    SsaoPass mSsaoPass;
     VkVertexBufferData mLineVertexBuffer{};
     VkVertexBufferData mLevelOctreeVertexBuffer{};
     VkVertexBufferData mLevelWireframeVertexBuffer{};
@@ -224,11 +226,19 @@ class VkRenderer {
     const std::string mDefaultConfigFileName = "config/conf.acfg";
     bool loadConfigFile(std::string configFileName);
     bool saveConfigFile(std::string configFileName);
+    bool loadSkybox(const std::string& file);
+    void clearSkybox();
+    void applyAudioMix();
+    void rememberSceneSettings();
     void createEmptyConfig();
 
     void loadDefaultFreeCam();
 
     bool mConfigIsDirty = false;
+    std::vector<PointLight> mSavedPointLights;
+    AudioMixSettings mSavedAudioMix;
+    std::string mSavedSkyboxFile;
+    bool mSavedDrawSkybox = false;
     std::string mWindowTitleDirtySign;
     void setConfigDirtyFlag(bool flag);
     bool getConfigDirtyFlag();
@@ -323,6 +333,7 @@ class VkRenderer {
     std::default_random_engine mRandomEngine{};
 
     VkTextureData mSkyboxTexture{};
+    std::vector<VkTextureData> mRetiredSkyboxes;
     SkyboxModel mSkyboxModel{};
     VkVertexBufferData mSkyboxBuffer{};
     uint32_t mSkyboxVertexCount = 0;

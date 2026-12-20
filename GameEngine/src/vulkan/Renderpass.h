@@ -7,6 +7,6 @@
 
 class Renderpass {
   public:
-    static bool init(VkRenderData &renderData, VkRenderPass &renderPass);
+    static bool init(VkRenderData &renderData, VkRenderPass &renderPass, bool sceneNormals = false);
     static void cleanup(VkRenderData &renderData, VkRenderPass renderPass);
 };

@@ -47,6 +47,7 @@ VkRenderer::VkRenderer(GLFWwindow *window) {
 void VkRenderer::attachAudio(AudioManager& audio) {
   mModelInstCamData.micAudioManager = &audio;
   audio.setSoundAssets(mModelInstCamData.micSoundAssets);
+  applyAudioMix();
   audio.setSurfaceLookup([this](int face) { return audioSurfaceAt(face); });
 }
 
@@ -185,6 +186,12 @@ bool VkRenderer::init(unsigned int width, unsigned int height) {
 
   mModelInstCamData.micLoadConfigCallbackFunction = [this](std::string configFileName) { return loadConfigFile(configFileName); };
   mModelInstCamData.micSaveConfigCallbackFunction = [this](std::string configFileName) { return saveConfigFile(configFileName); };
+  mModelInstCamData.micLoadSkyboxCallbackFunction = [this](const std::string& file) {
+    if (!loadSkybox(file)) return false;
+    mRenderData.rdDrawSkybox = true;
+    setConfigDirtyFlag(mConfigIsDirty);
+    return true;
+  };
   mModelInstCamData.micNewConfigCallbackFunction = [this]() { createEmptyConfig(); };
 
   mModelInstCamData.micSetConfigDirtyCallbackFunction = [this](bool flag) { setConfigDirtyFlag(flag); };
@@ -314,15 +321,6 @@ bool VkRenderer::init(unsigned int width, unsigned int height) {
   VertexBuffer::uploadData(mRenderData, mSkyboxBuffer, skyboxMesh);
   mSkyboxVertexCount = static_cast<uint32_t>(skyboxMesh.vertices.size());
 
- /*
-  const std::string texName = "assets/skybox/skybox.jpg";
-  if (!Texture::loadCubemapTexture(mRenderData, mSkyboxTexture, texName, false)) {
-    Logger::log(1, "%s error: could not load skybox texture '%s'\n", __FUNCTION__, texName.c_str());
-    return false;
-  }
-
-  Logger::log(1, "%s: skybox successfully loaded\n", __FUNCTION__);
-*/
   mBehaviorManager = std::make_shared<BehaviorManager>();
   mInstanceNodeActionCallbackFunction = [this](std::shared_ptr<AssimpInstance> instance, graphNodeType nodeType,
       instanceUpdateType updateType, nodeCallbackVariant data, bool extraSetting) {
@@ -436,7 +434,7 @@ bool VkRenderer::loadConfigFile(std::string configFileName) {
 
   /* get models */
   std::vector<ModelSettings> savedModelSettings = parser.getModelConfigs();
-  if (savedModelSettings.empty()) {
+  if (savedModelSettings.empty() && !parser.isEmptySequence("models")) {
     Logger::log(1, "%s error: no model files in file '%s'\n", __FUNCTION__, parser.getFileName().c_str());
     return false;
   }
@@ -504,7 +502,7 @@ bool VkRenderer::loadConfigFile(std::string configFileName) {
 
   /* load instances */
   std::vector<ExtendedInstanceSettings> savedInstanceSettings = parser.getInstanceConfigs();
-  if (savedInstanceSettings.empty()) {
+  if (savedInstanceSettings.empty() && !parser.isEmptySequence("instances")) {
     Logger::log(1, "%s warning: no instance in file '%s'\n", __FUNCTION__, parser.getFileName().c_str());
     return false;
   }
@@ -610,32 +608,80 @@ bool VkRenderer::loadConfigFile(std::string configFileName) {
   mRenderData.rdEnableFeetIK = parser.getIKEnabled();
   mRenderData.rdNumberOfIkIteratons = parser.getIKNumIterations();
   mRenderData.rdEnableNavigation = parser.getNavEnabled();
-  mRenderData.rdDrawSkybox = parser.getSkyboxEnabled();
+  const auto skyboxFile = parser.getSkyboxFile();
+  if (!skyboxFile.empty() && !loadSkybox(skyboxFile)) {
+    // Keep the configured path and visibility so a missing external asset can be restored.
+    mRenderData.rdSkyboxFile = skyboxFile;
+    Logger::log(1, "%s: could not restore skybox '%s'; continuing without it\n", __FUNCTION__, skyboxFile.c_str());
+  }
+  mRenderData.rdDrawSkybox = !skyboxFile.empty() && parser.getSkyboxEnabled();
+  mModelInstCamData.micAudioMix = parser.getAudioMixSettings();
+  applyAudioMix();
   mRenderData.rdFogDensity = parser.getFogDensity();
   mRenderData.rdLightSourceAngleEastWest = parser.getLightSourceAngleEastWest();
   mRenderData.rdLightSourceAngleNorthSouth = parser.getLightSourceAngleNorthSouth();
   mRenderData.rdLightSourceIntensity = parser.getLightSouceIntensity();
   mRenderData.rdLightSourceColor = parser.getLightSourceColor();
+  mRenderData.rdPointLights = parser.getPointLights();
   mRenderData.rdEnableTimeOfDay = parser.getTimeOfDayEnabled();
   mRenderData.rdTimeScaleFactor = parser.getTimeOfDayScaleFactor();
   mRenderData.rdTimeOfDayPreset = parser.getTimeOfDayPreset();
 
+  rememberSceneSettings();
+  setConfigDirtyFlag(false);
   return true;
 }
 
 bool VkRenderer::saveConfigFile(std::string configFileName) {
-  if (mModelInstCamData.micAssimpInstancesPerModel.size() == 1) {
-    Logger::log(1, "%s error: nothing to save (no models)\n", __FUNCTION__);
-    return false;
-  }
-
   YamlParser parser;
   if (!parser.createConfigFile(mRenderData, mModelInstCamData)) {
     Logger::log(1, "%s error: could not create YAML config file!\n", __FUNCTION__);
     return false;
   }
 
-  return parser.writeYamlFile(configFileName);
+  if (!parser.writeYamlFile(configFileName)) return false;
+  rememberSceneSettings();
+  setConfigDirtyFlag(false);
+  return true;
+}
+
+bool VkRenderer::loadSkybox(const std::string& file) {
+  VkTextureData replacement{};
+  if (!Texture::loadCubemapTexture(mRenderData, replacement, file, false)) {
+    Texture::cleanup(mRenderData, replacement);
+    return false;
+  }
+
+  clearSkybox();
+  mSkyboxTexture = replacement;
+  mRenderData.rdSkyboxFile = file;
+  return true;
+}
+
+void VkRenderer::clearSkybox() {
+  // The current frame may already reference this texture. Free it after the render fence.
+  if (mSkyboxTexture.image) {
+    mRetiredSkyboxes.push_back(mSkyboxTexture);
+    mSkyboxTexture = {};
+  }
+  mRenderData.rdSkyboxFile.clear();
+  mRenderData.rdDrawSkybox = false;
+}
+
+void VkRenderer::applyAudioMix() {
+  if (auto* audio = mModelInstCamData.micAudioManager) {
+    const auto& mix = mModelInstCamData.micAudioMix;
+    audio->setMusicVolume(mix.musicVolume);
+    audio->setSoundVolume(mix.soundVolume);
+    audio->setDialogVolume(mix.dialogVolume);
+  }
+}
+
+void VkRenderer::rememberSceneSettings() {
+  mSavedPointLights = mRenderData.rdPointLights;
+  mSavedAudioMix = mModelInstCamData.micAudioMix;
+  mSavedSkyboxFile = mRenderData.rdSkyboxFile;
+  mSavedDrawSkybox = mRenderData.rdDrawSkybox;
 }
 
 void VkRenderer::createEmptyConfig() {
@@ -748,10 +794,15 @@ void VkRenderer::clearUndoRedoStacks() {
 }
 
 void VkRenderer::removeAllModelsAndInstances() {
+  mRenderData.rdPointLights.clear();
+  clearSkybox();
+  mModelInstCamData.micAudioMix = {};
+  applyAudioMix();
   mModelInstCamData.micSoundAssets.clear();
   mAudioFaceMaterials.clear();
   if (auto* audio = mModelInstCamData.micAudioManager) {
     audio->clearScene();
+    audio->stopMusic();
     audio->setSoundAssets({});
   }
   mPhysX.clear();
@@ -781,7 +832,7 @@ void VkRenderer::removeAllModelsAndInstances() {
   mModelInstCamData.micBehaviorData.clear();
   mGraphEditor = std::make_shared<GraphEditor>();
 
-  /* no instances, no dirty flag (catches 'load' and 'new') */
+  rememberSceneSettings();
   setConfigDirtyFlag(false);
 
   /* re-add null model and instance */
@@ -878,6 +929,13 @@ bool VkRenderer::deviceInit() {
   mMinSSBOOffsetAlignment = std::max(minSSBOOffsetAlignment, sizeof(glm::mat4));
   Logger::log(1, "%s: SSBO offset has been adjusted to %i bytes\n", __FUNCTION__, mMinSSBOOffsetAlignment);
 
+  VkPhysicalDeviceFeatures availableFeatures{};
+  vkGetPhysicalDeviceFeatures(mRenderData.rdVkbPhysicalDevice.physical_device, &availableFeatures);
+  mRenderData.rdSsaoSupported = availableFeatures.shaderStorageImageExtendedFormats && availableFeatures.shaderImageGatherExtended;
+  if (mRenderData.rdSsaoSupported) {
+    mRenderData.rdVkbPhysicalDevice.features.shaderStorageImageExtendedFormats = VK_TRUE;
+    mRenderData.rdVkbPhysicalDevice.features.shaderImageGatherExtended = VK_TRUE;
+  }
   vkb::DeviceBuilder devBuilder{mRenderData.rdVkbPhysicalDevice};
   auto devBuilderRet = devBuilder.build();
   if (!devBuilderRet) {
@@ -896,6 +954,10 @@ bool VkRenderer::getQueues() {
     return false;
   }
   mRenderData.rdGraphicsQueue = graphQueueRet.value();
+  const auto graphicsFamily = mRenderData.rdVkbDevice.get_queue_index(vkb::QueueType::graphics);
+  if (!graphicsFamily || !(mRenderData.rdVkbDevice.queue_families.at(graphicsFamily.value()).queueFlags & VK_QUEUE_COMPUTE_BIT)) {
+    mRenderData.rdSsaoSupported = false;
+  }
 
   auto presentQueueRet = mRenderData.rdVkbDevice.get_queue(vkb::QueueType::present);
   if (!presentQueueRet.has_value()) {
@@ -2314,6 +2376,18 @@ bool VkRenderer::createDepthBuffer() {
   depthImageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
   depthImageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
   depthImageInfo.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+  if (mRenderData.rdSsaoSupported) {
+    VkImageFormatProperties properties{};
+    const auto physical = mRenderData.rdVkbPhysicalDevice.physical_device;
+    if (vkGetPhysicalDeviceImageFormatProperties(physical, mRenderData.rdDepthFormat, VK_IMAGE_TYPE_2D,
+          VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, 0, &properties) != VK_SUCCESS ||
+        vkGetPhysicalDeviceImageFormatProperties(physical, mRenderData.rdDepthFormat, VK_IMAGE_TYPE_2D,
+          VK_IMAGE_TILING_OPTIMAL, depthImageInfo.usage | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, 0, &properties) != VK_SUCCESS) {
+      mRenderData.rdSsaoSupported = false;
+    } else {
+      depthImageInfo.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    }
+  }
 
   VmaAllocationCreateInfo depthAllocInfo{};
   depthAllocInfo.usage = VMA_MEMORY_USAGE_GPU_ONLY;
@@ -2339,6 +2413,26 @@ bool VkRenderer::createDepthBuffer() {
   result = vkCreateImageView(mRenderData.rdVkbDevice.device, &depthImageViewinfo, nullptr, &mRenderData.rdDepthImageView);
   if (result != VK_SUCCESS) {
     Logger::log(1, "%s error: could not create depth buffer image view (error: %i)\n", __FUNCTION__, result);
+    return false;
+  }
+
+  VkImageCreateInfo normalImageInfo = depthImageInfo;
+  normalImageInfo.format = VkRenderData::rdSceneNormalFormat;
+  normalImageInfo.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+  if (mRenderData.rdSsaoSupported) normalImageInfo.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+  result = vmaCreateImage(mRenderData.rdAllocator, &normalImageInfo, &depthAllocInfo,
+    &mRenderData.rdSceneNormalImage, &mRenderData.rdSceneNormalAlloc, nullptr);
+  if (result != VK_SUCCESS) {
+    Logger::log(1, "%s error: could not allocate scene normal buffer (%i)\n", __FUNCTION__, result);
+    return false;
+  }
+  auto normalView = depthImageViewinfo;
+  normalView.image = mRenderData.rdSceneNormalImage;
+  normalView.format = normalImageInfo.format;
+  normalView.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+  result = vkCreateImageView(mRenderData.rdVkbDevice.device, &normalView, nullptr, &mRenderData.rdSceneNormalView);
+  if (result != VK_SUCCESS) {
+    Logger::log(1, "%s error: could not create scene normal view (%i)\n", __FUNCTION__, result);
     return false;
   }
   return true;
@@ -2432,6 +2526,7 @@ bool VkRenderer::recreateSwapchain() {
   }
 
   vkDeviceWaitIdle(mRenderData.rdVkbDevice.device);
+  mSsaoPass.releaseViewport(mRenderData);
 
   /* cleanup */
   Framebuffer::cleanup(mRenderData);
@@ -2439,6 +2534,9 @@ bool VkRenderer::recreateSwapchain() {
 
   vkDestroyImageView(mRenderData.rdVkbDevice.device, mRenderData.rdSelectionImageView, nullptr);
   vmaDestroyImage(mRenderData.rdAllocator, mRenderData.rdSelectionImage, mRenderData.rdSelectionImageAlloc);
+
+  vkDestroyImageView(mRenderData.rdVkbDevice.device, mRenderData.rdSceneNormalView, nullptr);
+  vmaDestroyImage(mRenderData.rdAllocator, mRenderData.rdSceneNormalImage, mRenderData.rdSceneNormalAlloc);
 
   vkDestroyImageView(mRenderData.rdVkbDevice.device, mRenderData.rdDepthImageView, nullptr);
   vmaDestroyImage(mRenderData.rdAllocator, mRenderData.rdDepthImage, mRenderData.rdDepthImageAlloc);
@@ -2580,12 +2678,12 @@ bool VkRenderer::createSSBOs() {
 }
 
 bool VkRenderer::createRenderPass() {
-  if (!Renderpass::init(mRenderData, mRenderData. rdLevelRenderpass)) {
+  if (!Renderpass::init(mRenderData, mRenderData.rdLevelRenderpass, true)) {
     Logger::log(1, "%s error: could not level init renderpass\n", __FUNCTION__);
     return false;
   }
 
-  if (!SecondaryRenderpass::init(mRenderData, mRenderData. rdRenderpass)) {
+  if (!SecondaryRenderpass::init(mRenderData, mRenderData.rdRenderpass, true)) {
     Logger::log(1, "%s error: could not init renderpass\n", __FUNCTION__);
     return false;
   }
@@ -2739,7 +2837,7 @@ bool VkRenderer::createPipelines() {
   std::string vertexShaderFile = "shader/assimp.vert.spv";
   std::string fragmentShaderFile = "shader/assimp.frag.spv";
   if (!SkinningPipeline::init(mRenderData, mRenderData.rdAssimpPipelineLayout,
-      mRenderData.rdAssimpPipeline, mRenderData.rdRenderpass, 1, vertexShaderFile, fragmentShaderFile)) {
+      mRenderData.rdAssimpPipeline, mRenderData.rdRenderpass, 2, vertexShaderFile, fragmentShaderFile)) {
     Logger::log(1, "%s error: could not init Assimp shader pipeline\n", __FUNCTION__);
     return false;
   }
@@ -2747,7 +2845,7 @@ bool VkRenderer::createPipelines() {
   vertexShaderFile = "shader/assimp_skinning.vert.spv";
   fragmentShaderFile = "shader/assimp_skinning.frag.spv";
   if (!SkinningPipeline::init(mRenderData, mRenderData.rdAssimpSkinningPipelineLayout,
-      mRenderData.rdAssimpSkinningPipeline, mRenderData.rdRenderpass, 1, vertexShaderFile, fragmentShaderFile)) {
+      mRenderData.rdAssimpSkinningPipeline, mRenderData.rdRenderpass, 2, vertexShaderFile, fragmentShaderFile)) {
     Logger::log(1, "%s error: could not init Assimp Skinning shader pipeline\n", __FUNCTION__);
     return false;
   }
@@ -2755,7 +2853,7 @@ bool VkRenderer::createPipelines() {
   vertexShaderFile = "shader/assimp_selection.vert.spv";
   fragmentShaderFile = "shader/assimp_selection.frag.spv";
   if (!SkinningPipeline::init(mRenderData, mRenderData.rdAssimpSelectionPipelineLayout,
-      mRenderData.rdAssimpSelectionPipeline, mRenderData.rdSelectionRenderpass, 2,
+      mRenderData.rdAssimpSelectionPipeline, mRenderData.rdSelectionRenderpass, 3,
       vertexShaderFile, fragmentShaderFile)) {
     Logger::log(1, "%s error: could not init Assimp Selection shader pipeline\n", __FUNCTION__);
     return false;
@@ -2764,7 +2862,7 @@ bool VkRenderer::createPipelines() {
   vertexShaderFile = "shader/assimp_skinning_selection.vert.spv";
   fragmentShaderFile = "shader/assimp_skinning_selection.frag.spv";
   if (!SkinningPipeline::init(mRenderData, mRenderData.rdAssimpSkinningSelectionPipelineLayout,
-      mRenderData.rdAssimpSkinningSelectionPipeline, mRenderData.rdSelectionRenderpass, 2,
+      mRenderData.rdAssimpSkinningSelectionPipeline, mRenderData.rdSelectionRenderpass, 3,
       vertexShaderFile, fragmentShaderFile)) {
     Logger::log(1, "%s error: could not init Assimp Skinning Selection shader pipeline\n", __FUNCTION__);
     return false;
@@ -2773,7 +2871,7 @@ bool VkRenderer::createPipelines() {
   vertexShaderFile = "shader/assimp_skinning_morph.vert.spv";
   fragmentShaderFile = "shader/assimp_skinning_morph.frag.spv";
   if (!SkinningPipeline::init(mRenderData, mRenderData.rdAssimpSkinningMorphPipelineLayout,
-      mRenderData.rdAssimpSkinningMorphPipeline, mRenderData.rdRenderpass, 1, vertexShaderFile, fragmentShaderFile)) {
+      mRenderData.rdAssimpSkinningMorphPipeline, mRenderData.rdRenderpass, 2, vertexShaderFile, fragmentShaderFile)) {
     Logger::log(1, "%s error: could not init Assimp Morph Anim Skinning shader pipeline\n", __FUNCTION__);
     return false;
   }
@@ -2781,7 +2879,7 @@ bool VkRenderer::createPipelines() {
   vertexShaderFile = "shader/assimp_skinning_morph_selection.vert.spv";
   fragmentShaderFile = "shader/assimp_skinning_morph_selection.frag.spv";
   if (!SkinningPipeline::init(mRenderData, mRenderData.rdAssimpSkinningMorphSelectionPipelineLayout,
-      mRenderData.rdAssimpSkinningMorphSelectionPipeline, mRenderData.rdSelectionRenderpass, 2,
+      mRenderData.rdAssimpSkinningMorphSelectionPipeline, mRenderData.rdSelectionRenderpass, 3,
       vertexShaderFile, fragmentShaderFile)) {
     Logger::log(1, "%s error: could not init Assimp Morph Anim Skinning Selection shader pipeline\n", __FUNCTION__);
     return false;
@@ -2790,7 +2888,7 @@ bool VkRenderer::createPipelines() {
   vertexShaderFile = "shader/assimp_level.vert.spv";
   fragmentShaderFile = "shader/assimp_level.frag.spv";
   if (!SkinningPipeline::init(mRenderData, mRenderData.rdAssimpLevelPipelineLayout,
-      mRenderData.rdAssimpLevelPipeline, mRenderData.rdLevelRenderpass, 1, vertexShaderFile, fragmentShaderFile)) {
+      mRenderData.rdAssimpLevelPipeline, mRenderData.rdLevelRenderpass, 2, vertexShaderFile, fragmentShaderFile)) {
     Logger::log(1, "%s error: could not init Assimp Level shader pipeline\n", __FUNCTION__);
     return false;
   }
@@ -2936,7 +3034,7 @@ bool VkRenderer::initVma() {
 }
 
 bool VkRenderer::initUserInterface() {
-  if (!userInterface.init(mRenderData, mModelInstCamData, mSkyboxTexture)) {
+  if (!userInterface.init(mRenderData, mModelInstCamData)) {
     Logger::log(1, "%s error: could not init ImGui\n", __FUNCTION__);
     return false;
   }
@@ -3868,7 +3966,7 @@ void VkRenderer::setSize(unsigned int width, unsigned int height) {
 
 void VkRenderer::setConfigDirtyFlag(bool flag) {
   mConfigIsDirty = flag;
-  if (mConfigIsDirty) {
+  if (getConfigDirtyFlag()) {
     mWindowTitleDirtySign = "*";
   } else {
     mWindowTitleDirtySign = " ";
@@ -3877,7 +3975,9 @@ void VkRenderer::setConfigDirtyFlag(bool flag) {
 }
 
 bool VkRenderer::getConfigDirtyFlag() {
-  return mConfigIsDirty;
+  return mConfigIsDirty || mRenderData.rdPointLights != mSavedPointLights ||
+    mModelInstCamData.micAudioMix != mSavedAudioMix || mRenderData.rdSkyboxFile != mSavedSkyboxFile ||
+    mRenderData.rdDrawSkybox != mSavedDrawSkybox;
 }
 
 void VkRenderer::setModeInWindowTitle() {
@@ -5113,7 +5213,6 @@ void VkRenderer::resetLevelData() {
 
   mRenderData.rdEnableNavigation = false;
 
-  mRenderData.rdDrawSkybox = false;
   mRenderData.rdFogDensity = 0.0f;
 
   mRenderData.rdLightSourceAngleEastWest = 40.0f;
@@ -5140,10 +5239,6 @@ void VkRenderer::resetLevelData() {
 
   mModelInstCamData.micSelectedLevel = 0;
 
-  /* stop music too */
-  if (mModelInstCamData.micStopMusicCallbackFunction) {
-    mModelInstCamData.micStopMusicCallbackFunction();
-  }
 }
 
 void VkRenderer::drawPhysXContactTriangles() {
@@ -5415,6 +5510,9 @@ bool VkRenderer::draw(float deltaTime) {
     Logger::log(1, "%s error: waiting for fences failed (error: %i)\n", __FUNCTION__, result);
     return false;
   }
+
+  for (auto& skybox : mRetiredSkyboxes) Texture::cleanup(mRenderData, skybox);
+  mRetiredSkyboxes.clear();
 
   uint32_t imageIndex = 0;
   result = vkAcquireNextImageKHR(mRenderData.rdVkbDevice.device,
@@ -6138,7 +6236,7 @@ bool VkRenderer::draw(float deltaTime) {
           static_cast<float>(sceneHeight);
 
       if (camSettings.csCamProjection == cameraProjection::perspective) {
-          mMatrices.projectionMatrix = glm::perspective(
+          mMatrices.projectionMatrix = glm::perspectiveRH_ZO(
               glm::radians(static_cast<float>(camSettings.csFieldOfView)),
               aspect,
               0.1f,
@@ -6151,14 +6249,14 @@ bool VkRenderer::draw(float deltaTime) {
           const float vertical = orthoScaling;
           const float nearFar = 75.0f * orthoScaling;
 
-          mMatrices.projectionMatrix = glm::ortho(
+          mMatrices.projectionMatrix = glm::orthoRH_ZO(
               -horizontal, horizontal,
               -vertical, vertical,
               -nearFar, nearFar
           );
       }
+      mMatrices.projectionMatrix[1][1] *= -1.0f;
   }
-  mMatrices.projectionMatrix[1][1] *= -1.0f;
 
   mMatrices.viewMatrix = cam->getViewMatrix();
 
@@ -6199,6 +6297,13 @@ bool VkRenderer::draw(float deltaTime) {
   glm::vec4 lightColor = glm::vec4(mRenderData.rdLightSourceColor * mRenderData.rdLightSourceIntensity, mRenderData.rdLightSourceIntensity);
   glm::mat4 lightMatrix = glm::mat4(lightPos, lightColor, glm::vec4(mRenderData.rdFogDensity, glm::vec3()), glm::vec4());
   mMatrices.lightAndFogMatrix = lightMatrix;
+
+  const auto lightCount = std::min(mRenderData.rdPointLights.size(), MaxPointLights);
+  mMatrices.pointLightInfo.x = static_cast<uint32_t>(lightCount);
+  for (std::size_t i = 0; i < lightCount; ++i) {
+    const auto& light = mRenderData.rdPointLights[i];
+    mMatrices.pointLights[i] = { glm::vec4(light.position, light.range), glm::vec4(light.color, light.intensity) };
+  }
 
   mRenderData.rdMatrixGenerateTime += mMatrixGenerateTimer.stop();
 
@@ -6262,11 +6367,14 @@ bool VkRenderer::draw(float deltaTime) {
   std::vector<VkClearValue> clearValues{};
   clearValues.insert(clearValues.end(), colorClearValues.begin(), colorClearValues.end());
   clearValues.emplace_back(depthValue);
+  VkClearValue normalClear{};
+  normalClear.color = {{0.5f, 0.5f, 0.0f, 1.0f}};
+  clearValues.emplace_back(normalClear);
 
   VkRenderPassBeginInfo rpInfo{};
   rpInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
   rpInfo.renderPass = mRenderData.rdLevelRenderpass;
-  rpInfo.framebuffer = mRenderData.rdFramebuffers.at(imageIndex);
+  rpInfo.framebuffer = mRenderData.rdSceneFramebuffers.at(imageIndex);
 
   rpInfo.renderArea.offset.x = 0;
   rpInfo.renderArea.offset.y = 0;
@@ -6278,8 +6386,8 @@ bool VkRenderer::draw(float deltaTime) {
   VkViewport sceneViewport{};
   sceneViewport.x = static_cast<float>(x0);
   sceneViewport.y = static_cast<float>(y0);
-  sceneViewport.width = static_cast<float>(sceneWidth);
-  sceneViewport.height = static_cast<float>(sceneHeight);
+  sceneViewport.width = static_cast<float>(std::max(sceneWidth, 1));
+  sceneViewport.height = static_cast<float>(std::max(sceneHeight, 1));
   sceneViewport.minDepth = 0.0f;
   sceneViewport.maxDepth = 1.0f;
 
@@ -6290,20 +6398,13 @@ bool VkRenderer::draw(float deltaTime) {
       static_cast<uint32_t>(sceneHeight)
   };
 
-  if (sceneWidth > 0 && sceneHeight > 0) {
-      vkCmdSetViewport(
-          mRenderData.rdCommandBuffer, 0, 1, &sceneViewport
-      );
-
-      vkCmdSetScissor(
-          mRenderData.rdCommandBuffer, 0, 1, &sceneScissor
-      );
-  }
+  vkCmdSetViewport(mRenderData.rdCommandBuffer, 0, 1, &sceneViewport);
+  vkCmdSetScissor(mRenderData.rdCommandBuffer, 0, 1, &sceneScissor);
   /* draw skybox and levels first */
   vkCmdBeginRenderPass(mRenderData.rdCommandBuffer, &rpInfo, VK_SUBPASS_CONTENTS_INLINE);
 
   /* draw skybox only in perspective projection */
-  if (mRenderData.rdDrawSkybox && camSettings.csCamProjection == cameraProjection::perspective) {
+  if (mRenderData.rdDrawSkybox && mSkyboxTexture.descriptorSet && camSettings.csCamProjection == cameraProjection::perspective) {
     vkCmdBindPipeline(mRenderData.rdCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
       mRenderData.rdSkyboxPipeline);
 
@@ -6362,7 +6463,7 @@ bool VkRenderer::draw(float deltaTime) {
     rpInfo.pClearValues = clearValues.data();
   } else {
     rpInfo.renderPass = mRenderData.rdRenderpass;
-    rpInfo.framebuffer = mRenderData.rdFramebuffers.at(imageIndex);
+    rpInfo.framebuffer = mRenderData.rdSceneFramebuffers.at(imageIndex);
 
     rpInfo.clearValueCount = 0;
     rpInfo.pClearValues = VK_NULL_HANDLE;
@@ -6482,6 +6583,18 @@ bool VkRenderer::draw(float deltaTime) {
 
   vkCmdEndRenderPass(mRenderData.rdCommandBuffer);
 
+  bool ssaoReady = false;
+  if (!mRenderData.rdSsaoSupported) {
+    if (!mRenderData.rdSsaoStatus) mRenderData.rdSsaoStatus = "CACAO is not supported on this Vulkan device.";
+  } else if (mRenderData.rdSsao.enabled) {
+    mRenderData.rdSsaoStatus = nullptr;
+    if (camSettings.csCamProjection != cameraProjection::perspective) {
+      mRenderData.rdSsaoStatus = "CACAO requires a perspective camera.";
+    } else if (mSsaoPass.prepare(mRenderData, sceneScissor.extent)) {
+      ssaoReady = mSsaoPass.dispatch(mRenderData, mRenderData.rdCommandBuffer, sceneScissor, mMatrices.projectionMatrix);
+    }
+  }
+
   if (!CommandBuffer::end(mRenderData.rdCommandBuffer)) {
     Logger::log(1, "%s error: failed to end command buffer\n", __FUNCTION__);
     return false;
@@ -6522,6 +6635,19 @@ bool VkRenderer::draw(float deltaTime) {
     }
   }
 
+  if (mRenderData.rdApplicationMode == appMode::edit && mRenderData.rdDrawPointLightMarkers && !userInterface.mHideEditor) {
+    for (const auto& light : mRenderData.rdPointLights) {
+      const glm::vec3 markerColor = glm::max(light.color, glm::vec3(0.25f));
+      for (int axis = 0; axis < 3; ++axis) {
+        glm::vec3 offset(0.0f);
+        offset[axis] = 0.25f;
+        mLineMesh->vertices.emplace_back(light.position - offset, markerColor);
+        mLineMesh->vertices.emplace_back(light.position + offset, markerColor);
+      }
+      mLineIndexCount += 6;
+    }
+  }
+
   /* debug for interaction */
   mInteractionTimer.start();
   drawInteractionDebug();
@@ -6544,6 +6670,7 @@ bool VkRenderer::draw(float deltaTime) {
 
   vkCmdSetViewport(mRenderData.rdLineCommandBuffer, 0, 1, &sceneViewport);
   vkCmdSetScissor(mRenderData.rdLineCommandBuffer, 0, 1, &sceneScissor);
+  if (ssaoReady) mSsaoPass.composite(mRenderData, mRenderData.rdLineCommandBuffer, sceneScissor);
 
   if (mLineIndexCount > 0) {
     mUploadToVBOTimer.start();
@@ -6776,6 +6903,8 @@ void VkRenderer::cleanup() {
     return;
   }
 
+  mSsaoPass.cleanup(mRenderData);
+
   /* delete models and levels to destroy Vulkan objects */
   for (const auto& model : mModelInstCamData.micModelList) {
     model->cleanup(mRenderData);
@@ -6870,6 +6999,8 @@ void VkRenderer::cleanup() {
   ShaderStorageBuffer::cleanup(mRenderData, mIKTRSMatrixBuffer);
 
   Texture::cleanup(mRenderData, mSkyboxTexture);
+  for (auto& skybox : mRetiredSkyboxes) Texture::cleanup(mRenderData, skybox);
+  mRetiredSkyboxes.clear();
 
   vkFreeDescriptorSets(mRenderData.rdVkbDevice.device, mRenderData.rdDescriptorPool, 1,
     &mRenderData.rdAssimpDescriptorSet);
@@ -6916,6 +7047,9 @@ void VkRenderer::cleanup() {
   vkDestroyDescriptorSetLayout(mRenderData.rdVkbDevice.device, mRenderData.rdSkyboxDescriptorLayout, nullptr);
 
   vkDestroyDescriptorPool(mRenderData.rdVkbDevice.device, mRenderData.rdDescriptorPool, nullptr);
+
+  vkDestroyImageView(mRenderData.rdVkbDevice.device, mRenderData.rdSceneNormalView, nullptr);
+  vmaDestroyImage(mRenderData.rdAllocator, mRenderData.rdSceneNormalImage, mRenderData.rdSceneNormalAlloc);
 
   vkDestroyImageView(mRenderData.rdVkbDevice.device, mRenderData.rdDepthImageView, nullptr);
   vmaDestroyImage(mRenderData.rdAllocator, mRenderData.rdDepthImage, mRenderData.rdDepthImageAlloc);

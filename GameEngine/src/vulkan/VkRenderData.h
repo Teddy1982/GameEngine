@@ -5,6 +5,8 @@
 #include <array>
 #include <string>
 #include <cstdint>
+#include <cstddef>
+#include <cmath>
 #include <unordered_map>
 #include <set>
 #include <map>
@@ -20,6 +22,8 @@
 #include <vk_mem_alloc.h>
 
 #include <assimp/material.h>
+
+#include <ffx_cacao.h>
 
 #include "Enums.h"
 #include "Callbacks.h"
@@ -127,11 +131,42 @@ struct TimeOfDayLightParameters {
   glm::vec3 lightColor{};
 };
 
+inline constexpr std::size_t MaxPointLights = 32;
+
+struct PointLight {
+  glm::vec3 position{0.0f, 2.0f, 0.0f};
+  glm::vec3 color{1.0f};
+  float intensity = 1.0f;
+  float range = 10.0f;
+
+  bool isValid() const {
+    for (int axis = 0; axis < 3; ++axis) {
+      if (!std::isfinite(position[axis]) || !std::isfinite(color[axis]) ||
+          color[axis] < 0.0f || color[axis] > 1.0f) return false;
+    }
+    return std::isfinite(intensity) && intensity >= 0.0f && std::isfinite(range) && range >= 0.01f;
+  }
+
+  bool operator==(const PointLight&) const = default;
+};
+
+// Keep this layout in sync with the std140 block in shader/assimp_lighting.glsl.
+struct alignas(16) VkPointLight {
+  glm::vec4 positionAndRange;
+  glm::vec4 colorAndIntensity;
+};
+
 struct VkUploadMatrices {
   glm::mat4 viewMatrix{};
   glm::mat4 projectionMatrix{};
   glm::mat4 lightAndFogMatrix{};
+  alignas(16) glm::uvec4 pointLightInfo{0u}; // x: number of active lights
+  std::array<VkPointLight, MaxPointLights> pointLights{};
 };
+
+static_assert(sizeof(VkPointLight) == 32 && offsetof(VkPointLight, colorAndIntensity) == 16);
+static_assert(offsetof(VkUploadMatrices, pointLightInfo) == 192);
+static_assert(offsetof(VkUploadMatrices, pointLights) == 208);
 
 struct VkTextureData {
   VkImage image = VK_NULL_HANDLE;
@@ -185,6 +220,18 @@ struct VkComputePushConstants {
   uint32_t pkModelOffset;
   uint32_t pkInstanceOffset;
 };
+struct SsaoOptions {
+  FFX_CACAO_Settings settings = [] {
+    auto defaults = FFX_CACAO_DEFAULT_SETTINGS;
+    // The local CACAO build applies the kernel scale; 1 is the neutral value.
+    defaults.temporalSupersamplingRadiusOffset = 1.0f;
+    return defaults;
+  }();
+  bool enabled = false;
+  bool downsampled = true;
+  bool showOcclusion = false;
+};
+
 struct VkRenderData {
   GLFWwindow *rdWindow = nullptr;
 
@@ -295,11 +342,18 @@ struct VkRenderData {
   int rdMusicVolume = 0;
 
   bool rdDrawSkybox = false;
+  std::string rdSkyboxFile;
 
   float rdLightSourceAngleEastWest = 40.0f;
   float rdLightSourceAngleNorthSouth = 40.0f;
   glm::vec3 rdLightSourceColor = glm::vec3(1.0f);
   float rdLightSourceIntensity = 1.0f;
+  std::vector<PointLight> rdPointLights;
+  bool rdDrawPointLightMarkers = true;
+  SsaoOptions rdSsao;
+  const char* rdSsaoStatus = nullptr;
+  bool rdSsaoSupported = false;
+  static constexpr VkFormat rdSceneNormalFormat = VK_FORMAT_R8G8B8A8_UNORM;
 
   float rdFogDensity = 0.0f;
 
@@ -324,6 +378,10 @@ struct VkRenderData {
   std::vector<VkImage> rdSwapchainImages{};
   std::vector<VkImageView> rdSwapchainImageViews{};
   std::vector<VkFramebuffer> rdFramebuffers{};
+  std::vector<VkFramebuffer> rdSceneFramebuffers{};
+  VkImage rdSceneNormalImage = VK_NULL_HANDLE;
+  VkImageView rdSceneNormalView = VK_NULL_HANDLE;
+  VmaAllocation rdSceneNormalAlloc = VK_NULL_HANDLE;
   std::vector<VkFramebuffer> rdSelectionFramebuffers{};
 
   VkQueue rdGraphicsQueue = VK_NULL_HANDLE;
