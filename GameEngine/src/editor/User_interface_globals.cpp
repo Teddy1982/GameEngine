@@ -7,6 +7,7 @@ Controls gControls;
 RebindContext rebindContext;
 
 std::vector<std::pair<std::vector<std::string>, FileType>> fileDataTypes = {
+	{{".prefab"},FileType::PREFAB },
 	{{".h", ".hpp", ".cpp"},FileType::SCRIPT },
 	{{".gltf",".glb",".obj",".fbx",".dae",".mdl",".md3",".pk3"},FileType::MODEL },
 	{{".gltf",".glb",".obj",".fbx",".dae",".mdl",".md3",".pk3"},FileType::LEVEL },

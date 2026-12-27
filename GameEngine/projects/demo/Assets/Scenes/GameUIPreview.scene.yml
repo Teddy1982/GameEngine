@@ -1,0 +1,37 @@
+scene-version: 1
+objects:
+  - model-file: Models/Voxel/Voxel.glb
+    object-name: UI Controller
+    object-id: 75010000-0000-0000-0000-000000000100
+    position: [0, -20, 0]
+    rotation: [0, 0, 0]
+    scale: 1
+    scripting:
+      variables:
+        Health: {type: int, value: 100}
+        MaxHealth: {type: int, value: 100}
+      components:
+        - class: Example.GameUIDemo
+          project: demo
+game-ui:
+  version: 1
+  nodes:
+    - {id: 75010000-0000-0000-0000-000000000001, kind: canvas, name: HUD, reference-size: [1280, 720]}
+    - {id: 75010000-0000-0000-0000-000000000002, parent: 75010000-0000-0000-0000-000000000001, kind: progress-bar, name: HealthBar, progress-binding: {object: 75010000-0000-0000-0000-000000000100, value: Health, maximum: MaxHealth}, position: [24, 24], size: [220, 22], value: 75, color: [0.12, 0.12, 0.12, 0.85], fill-color: [0.9, 0.18, 0.2, 1]}
+    - {id: 75010000-0000-0000-0000-000000000003, parent: 75010000-0000-0000-0000-000000000001, kind: progress-bar, name: StaminaBar, position: [24, 54], size: [220, 16], value: 60, color: [0.12, 0.12, 0.12, 0.85], fill-color: [0.22, 0.8, 0.38, 1]}
+    - {id: 75010000-0000-0000-0000-000000000004, parent: 75010000-0000-0000-0000-000000000001, kind: text, name: Score, position: [24, 78], size: [720, 36], text: 'Score: 0'}
+    - {id: 75010000-0000-0000-0000-000000000005, parent: 75010000-0000-0000-0000-000000000001, kind: panel, name: PauseMenu, modal: true, anchor-min: [0.5, 0.5], anchor-max: [0.5, 0.5], pivot: [0.5, 0.5], size: [320, 350], color: [0.1, 0.12, 0.18, 0.9]}
+    - {id: 75010000-0000-0000-0000-000000000006, parent: 75010000-0000-0000-0000-000000000005, kind: button, name: Resume, z-order: 1, position: [60, 284], size: [200, 46], text: Resume, color: [0.22, 0.35, 0.55, 1], hover-color: [0.32, 0.5, 0.75, 1], press-color: [0.16, 0.25, 0.4, 1]}
+    - {id: 75010000-0000-0000-0000-000000000007, parent: 75010000-0000-0000-0000-000000000001, kind: panel, name: GameOverPanel, modal: true, visible: false, anchor-min: [0.5, 0.5], anchor-max: [0.5, 0.5], pivot: [0.5, 0.5], size: [400, 250], color: [0.22, 0.04, 0.07, 0.95]}
+    - {id: 75010000-0000-0000-0000-000000000008, parent: 75010000-0000-0000-0000-000000000007, kind: button, name: Retry, position: [100, 150], size: [200, 46], text: Retry, color: [0.6, 0.18, 0.22, 1]}
+    - {id: 75010000-0000-0000-0000-000000000009, parent: 75010000-0000-0000-0000-000000000005, kind: text, name: PauseTitle, position: [32, 30], size: [240, 40], text: Paused}
+    - {id: 75010000-0000-0000-0000-000000000010, parent: 75010000-0000-0000-0000-000000000007, kind: text, name: GameOverTitle, position: [32, 30], size: [320, 40], text: Game Over}
+    - {id: 75010000-0000-0000-0000-000000000011, parent: 75010000-0000-0000-0000-000000000001, kind: image, name: HudIcon, position: [256, 21], size: [32, 32], image: Textures/GameUI/hud-diamond.png}
+    - {id: 75010000-0000-0000-0000-000000000012, parent: 75010000-0000-0000-0000-000000000005, kind: checkbox, name: ShowStamina, position: [60, 76], size: [220, 34], text: Show stamina, checked: true, color: [0.35, 0.4, 0.5, 1]}
+    - {id: 75010000-0000-0000-0000-000000000013, parent: 75010000-0000-0000-0000-000000000005, kind: text, name: EffectsVolumeLabel, position: [60, 120], size: [220, 30], text: 'Effects volume: 100%'}
+    - {id: 75010000-0000-0000-0000-000000000014, parent: 75010000-0000-0000-0000-000000000005, kind: slider, name: EffectsVolume, position: [60, 156], size: [200, 24], maximum: 1, value: 1, color: [0.35, 0.4, 0.5, 1]}
+    - {id: 75010000-0000-0000-0000-000000000015, parent: 75010000-0000-0000-0000-000000000005, kind: text-input, name: PlayerName, position: [60, 190], size: [200, 36], text: Player, color: [0.19, 0.23, 0.32, 1], hover-color: [0.26, 0.32, 0.42, 1]}
+    - {id: 75010000-0000-0000-0000-000000000016, parent: 75010000-0000-0000-0000-000000000005, kind: dropdown, name: HUDStyle, position: [60, 232], size: [200, 36], options: [HUD Normal, HUD Compact], selected-option: 0, color: [0.19, 0.23, 0.32, 1], hover-color: [0.26, 0.32, 0.42, 1]}
+    - {id: 75010000-0000-0000-0000-000000000017, parent: 75010000-0000-0000-0000-000000000005, kind: scroll-view, name: PauseHelp, position: [326, 50], size: [220, 108], content-height: 204, content-width: 364, color: [0.12, 0.16, 0.23, 1], fill-color: [0.36, 0.55, 0.8, 1]}
+    - {id: 75010000-0000-0000-0000-000000000018, parent: 75010000-0000-0000-0000-000000000017, kind: text, name: HelpTop, position: [10, 8], size: [350, 76], font-size: 20, text: "Controls (scroll both ways)\nF2: Damage / F3: Sprint\nF4: Open the pause menu"}
+    - {id: 75010000-0000-0000-0000-000000000019, parent: 75010000-0000-0000-0000-000000000017, kind: text, name: HelpBottom, position: [10, 112], size: [198, 84], font-size: 20, text: "F4: Pause\nEnter: Confirm\nTab: Next control"}

@@ -14,6 +14,9 @@ class AssimpAnimChannel {
     void loadChannelData(aiNodeAnim* nodeAnim, float maxClipDuration);
     std::string getTargetNodeName();
     float getMaxTime();
+    struct Pose { glm::vec3 translation{0}; glm::quat rotation{1, 0, 0, 0}; glm::vec3 scale{1}; };
+    /// Sample the same quantized lookup rows sent to the skinning shader.
+    Pose sampleLookup(float timestamp) const;
 
     const std::vector<glm::vec4>& getTranslationData();
     const std::vector<glm::vec4>& getRotationData();
@@ -34,28 +37,15 @@ class AssimpAnimChannel {
     std::vector<glm::vec4> mScalings{};
     std::vector<glm::vec4> mRotations{};
 
-    unsigned int mPreState = 0;
-    unsigned int mPostState = 0;
-
     const int LOOKUP_TABLE_WIDTH = 1023;
 
     int mNumTranslations = 0;
     int mNumScalings = 0;
     int mNumRotations = 0;
 
-    float mTranslateTimeScaleFactor = 0.0f;
-    float mScaleTimeScaleFactor = 0.0f;
-    float mRotateTimeScaleFactor = 0.0f;
     float mInvTranslateTimeScaleFactor = 0.0f;
     float mInvScaleTimeScaleFactor = 0.0f;
     float mInvRotateTimeScaleFactor = 0.0f;
-
-    float mMinTranslateTime = 0.0f;
-    float mMaxTranslateTime = 0.0f;
-    float mMinScaleTime = 0.0f;
-    float mMaxScaleTime = 0.0f;
-    float mMinRotateTime = 0.0f;
-    float mMaxRotateTime = 0.0f;
 
     int mBoneId = -1;
 };

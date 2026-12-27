@@ -1,4 +1,6 @@
+#include "GameUIEditor.h"
 #include "GameObjectHierarchy.h"
+#include "ScriptComponentEdits.h"
 #include "imgui.h"
 
 #include <algorithm>
@@ -10,6 +12,8 @@
 
 #include "User_interface_globals.h"
 #include "../model/AssimpInstance.h"
+#include "../model/AssimpSettingsContainer.h"
+#include "../scripting/ProjectScripts.h"
 #include "../tools/Logger.h"
 
 void GameObjectHierarchy::addGameObject(GameObject gameObject) {
@@ -40,24 +44,39 @@ void GameObjectHierarchy::removeModelObjects(const std::shared_ptr<AssimpModel>&
     if (hadSelection && selectedIndex == -1) inspectorWindow.setData("", FileType::UNDEFINED);
 }
 
+void GameObjectHierarchy::retainRemovedInstance(const std::shared_ptr<AssimpInstance>& instance) {
+    const auto it = std::ranges::find_if(gameObjects, [&](const auto& object) { return object.instance == instance; });
+    if (it == gameObjects.end()) return;
+    std::erase_if(removedModelObjects, [](const auto& entry) { return entry.instance.expired(); });
+    const auto index = static_cast<std::size_t>(it - gameObjects.begin());
+    if (selectedIndex == static_cast<int>(index)) {
+        selectedIndex = -1;
+        inspectorWindow.setData("", FileType::UNDEFINED);
+    } else if (selectedIndex > static_cast<int>(index)) --selectedIndex;
+    removedModelObjects.push_back({instance, {it->name, it->id, it->fileType}, index});
+    gameObjects.erase(it);
+}
+
 void GameObjectHierarchy::restoreModelObjects() {
-    if (!modInstCamData || removedModelObjects.empty()) return;
+    if (!modInstCamData) return;
 
     const auto& instances = modInstCamData->micAssimpInstances;
-    bool restored = false;
+    std::vector<std::pair<std::size_t, GameObject>> restored;
     std::erase_if(removedModelObjects, [&](const RemovedModelObject& entry) {
         auto instance = entry.instance.lock();
         if (!instance) return true;
         if (std::find(instances.begin(), instances.end(), instance) == instances.end()) return false;
-
         auto object = entry.object;
         object.instance = std::move(instance);
-        const auto index = std::min(entry.index, gameObjects.size());
-        gameObjects.insert(gameObjects.begin() + index, std::move(object));
-        restored = true;
+        restored.emplace_back(entry.index, std::move(object));
         return true;
     });
-    if (!restored) return;
+    // Grouped Undo removes objects back-to-front. Restore by their original row positions.
+    std::stable_sort(restored.begin(), restored.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (auto& [originalIndex, object] : restored) {
+        const auto index = std::min(originalIndex, gameObjects.size());
+        gameObjects.insert(gameObjects.begin() + index, std::move(object));
+    }
 
     const int index = modInstCamData->micSelectedInstance;
     const auto instance = index > 0 && static_cast<std::size_t>(index) < instances.size() ? instances[index] : nullptr;
@@ -65,6 +84,7 @@ void GameObjectHierarchy::restoreModelObjects() {
         [&instance](const auto& object) { return instance && object.instance == instance; });
     selectedIndex = selected == gameObjects.end() ? -1 : static_cast<int>(selected - gameObjects.begin());
     if (selectedIndex != -1) inspectorWindow.setData(selected->name, selected->fileType);
+    else inspectorWindow.setData("", FileType::UNDEFINED);
 }
 
 std::size_t GameObjectHierarchy::cloneGameObject(
@@ -137,6 +157,47 @@ std::size_t GameObjectHierarchy::cloneGameObject(
     return createdCount;
 }
 
+std::uint64_t GameObjectHierarchy::decodeDrag(const void* data, int size) const {
+    if (!modInstCamData) return 0;
+    const auto* project = modInstCamData->micProjectScripts;
+    return scripting::editor::DecodeHierarchyDrag(data, size, modInstCamData->micSceneRevision,
+        project ? project->ProjectRevision() : 0);
+}
+
+std::shared_ptr<AssimpInstance> GameObjectHierarchy::resolveDraggedObject(const void* data, int size) const {
+    const auto id = decodeDrag(data, size);
+    if (!id) return {};
+    const auto row = std::ranges::find(gameObjects, id, &GameObject::id);
+    if (row == gameObjects.end() || !row->instance || row->instance->getSceneObjectId().empty()) return {};
+    const auto& instances = modInstCamData->micAssimpInstances;
+    return std::ranges::find(instances, row->instance) != instances.end() ? row->instance : nullptr;
+}
+
+bool GameObjectHierarchy::canSetParent(const AssimpInstance& child, std::string_view parent) const {
+    if (!modInstCamData) return false;
+    const auto& instances = modInstCamData->micAssimpInstances;
+    std::vector<scene_object_ids::Link> graph;
+    std::size_t index = instances.size();
+    graph.reserve(instances.size());
+    for (const auto& item : instances) {
+        if (item.get() == &child) index = graph.size();
+        graph.push_back(item ? scene_object_ids::Link{item->getSceneObjectId(), item->getSceneParentId(), item->supportsAuthoredParenting()}
+                             : scene_object_ids::Link{});
+    }
+    return scene_object_ids::CanReparent(std::move(graph), index, parent);
+}
+
+bool GameObjectHierarchy::setParent(const std::shared_ptr<AssimpInstance>& child, std::string_view parent) {
+    if (!child || !modInstCamData || !modInstCamData->micSettingsContainer || !canSetParent(*child, parent)) return false;
+    const auto before = child->getInstanceSettings();
+    auto after = before;
+    after.isSceneParentId = parent;
+    child->setInstanceSettings(after);
+    modInstCamData->micSettingsContainer->applyEditInstanceSettings(child, after, before);
+    modInstCamData->micSetConfigDirtyCallbackFunction(true);
+    return true;
+}
+
 void GameObjectHierarchy::createFrame(bool allowEditing) {
     static char renameBuffer[128] = "";
 
@@ -157,12 +218,12 @@ void GameObjectHierarchy::createFrame(bool allowEditing) {
     }
 
     bool selectionChanged = false;
-    bool openRenamePopup = false;
+    bool openRenamePopup = false, openPrefabPopup = false;
 
     std::uint64_t pendingDeleteId = 0;
     pendingCloneId = 0;
     std::uint64_t pendingDragSource = 0;
-    std::uint64_t pendingDragTarget = 0;
+    std::uint64_t pendingDragTarget = 0; // Zero denotes the scene root.
 
     auto findObject = [&](std::uint64_t id) {
         return std::find_if(
@@ -200,7 +261,40 @@ void GameObjectHierarchy::createFrame(bool allowEditing) {
     ImGui::Begin("Hierarchy");
     ImGui::BeginChild("##HierarchyChild");
 
+    if (modInstCamData) {
+        game_ui::DrawHierarchy(*modInstCamData, allowEditing);
+        ImGui::Separator();
+    }
     ImGui::TextUnformatted("GameObjects");
+    if (allowEditing && modInstCamData && modInstCamData->micQueueEditorPrefab && modInstCamData->micProjectScripts) {
+        ImGui::Selectable("Drop prefab here##instantiate", false);
+        if (ImGui::BeginDragDropTarget()) {
+            const auto* payload = ImGui::GetDragDropPayload();
+            if (payload && payload->IsDataType(scripting::editor::AssetDragType)) {
+                const auto path = scripting::editor::DecodeAssetDrag(payload->Data, payload->DataSize,
+                    modInstCamData->micProjectScripts->ProjectRevision());
+                const auto ref = scripting::editor::FromAssetPath<scripting::PrefabReference>(path);
+                if (ref && ImGui::AcceptDragDropPayload(scripting::editor::AssetDragType))
+                    modInstCamData->micQueueEditorPrefab(ref->path);
+            }
+            ImGui::EndDragDropTarget();
+        }
+        if (!modInstCamData->micEditorPrefabStatus.empty()) {
+            if (modInstCamData->micEditorPrefabFailed) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, .55f, .35f, 1));
+            ImGui::TextWrapped("%s", modInstCamData->micEditorPrefabStatus.c_str());
+            if (modInstCamData->micEditorPrefabFailed) ImGui::PopStyleColor();
+        }
+    }
+    if (allowEditing) {
+        ImGui::Selectable("Drop object here to make it a root##detach", false);
+        if (ImGui::BeginDragDropTarget()) {
+            if (const auto* payload = ImGui::AcceptDragDropPayload(scripting::editor::HierarchyDragType)) {
+                pendingDragSource = decodeDrag(payload->Data, payload->DataSize);
+                pendingDragTarget = 0;
+            }
+            ImGui::EndDragDropTarget();
+        }
+    }
     ImGui::Separator();
     if (!allowEditing && modInstCamData &&
         ImGui::Selectable("No controlled instance", modInstCamData->micSelectedInstance <= 0)) {
@@ -208,17 +302,33 @@ void GameObjectHierarchy::createFrame(bool allowEditing) {
         selectionChanged = true;
     }
 
-    for (std::size_t i = 0; i < gameObjects.size(); ++i) {
+    std::vector<scene_object_ids::Link> graph;
+    graph.reserve(gameObjects.size());
+    for (const auto& entry : gameObjects) {
+        const auto& item = entry.instance;
+        graph.push_back(item ? scene_object_ids::Link{item->getSceneObjectId(), item->getSceneParentId(), item->supportsAuthoredParenting()}
+                             : scene_object_ids::Link{});
+    }
+    const auto parents = scene_object_ids::ResolveParents(graph);
+    std::vector<std::vector<std::size_t>> children(graph.size());
+    for (std::size_t i = 0; i < parents.size(); ++i)
+        if (parents[i]) children[*parents[i]].push_back(i);
+
+    const auto drawRow = [&](std::size_t i) {
         const auto& object = gameObjects[i];
-
-        const std::string label =
-            "(" + std::to_string(i) + "): " + object.name +
-            "###GameObject_" + std::to_string(object.id);
-
-        if (ImGui::Selectable(
-            label.c_str(),
-            selectedId == object.id)) {
+        const auto id = std::to_string(object.id);
+        auto flags = ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_OpenOnArrow |
+            ImGuiTreeNodeFlags_OpenOnDoubleClick | ImGuiTreeNodeFlags_SpanAvailWidth;
+        if (children[i].empty()) flags |= ImGuiTreeNodeFlags_Leaf;
+        if (selectedId == object.id) flags |= ImGuiTreeNodeFlags_Selected;
+        const bool open = ImGui::TreeNodeEx(id.c_str(), flags, "(%zu): %s", i, object.name.c_str());
+        // A drag must leave the Inspector on its original destination object.
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen())
+            clickCandidate = object.id;
+        if (clickCandidate == object.id && ImGui::IsMouseReleased(ImGuiMouseButton_Left) &&
+            ImGui::IsItemHovered() && !ImGui::GetDragDropPayload()) {
             selectedId = object.id;
+            if (modInstCamData) modInstCamData->micSelectedGameUI.clear();
             selectionChanged = true;
         }
 
@@ -226,36 +336,24 @@ void GameObjectHierarchy::createFrame(bool allowEditing) {
             inspectorWindow.setData(object.name, object.fileType);
         }
 
-        if (!allowEditing) continue;
+        if (!allowEditing) return open;
 
-        if (ImGui::BeginDragDropSource()) {
-            const std::uint64_t sourceId = object.id;
-
-            ImGui::SetDragDropPayload(
-                "HIERARCHY_ITEM",
-                &sourceId,
-                sizeof(sourceId)
-            );
+        if (modInstCamData && ImGui::BeginDragDropSource()) {
+            clickCandidate = 0;
+            const auto* project = modInstCamData->micProjectScripts;
+            const scripting::editor::HierarchyDragPayload source{object.id, modInstCamData->micSceneRevision,
+                project ? project->ProjectRevision() : 0};
+            // Keep the originating revisions, even if a scene/project change occurs mid-drag.
+            ImGui::SetDragDropPayload(scripting::editor::HierarchyDragType, &source, sizeof(source), ImGuiCond_Once);
 
             ImGui::Text("%s", object.name.c_str());
             ImGui::EndDragDropSource();
         }
 
         if (ImGui::BeginDragDropTarget()) {
-            if (const ImGuiPayload* payload =
-                ImGui::AcceptDragDropPayload("HIERARCHY_ITEM")) {
-
-                if (payload->DataSize ==
-                    static_cast<int>(sizeof(std::uint64_t))) {
-
-                    std::memcpy(
-                        &pendingDragSource,
-                        payload->Data,
-                        sizeof(pendingDragSource)
-                    );
-
-                    pendingDragTarget = object.id;
-                }
+            if (const auto* payload = ImGui::AcceptDragDropPayload(scripting::editor::HierarchyDragType)) {
+                pendingDragSource = decodeDrag(payload->Data, payload->DataSize);
+                pendingDragTarget = object.id;
             }
 
             ImGui::EndDragDropTarget();
@@ -265,7 +363,7 @@ void GameObjectHierarchy::createFrame(bool allowEditing) {
             selectedId = object.id;
             inspectorWindow.setData(object.name, object.fileType);
 
-            if (ImGui::MenuItem("Umbenennen")) {
+            if (ImGui::MenuItem("Rename")) {
                 std::snprintf(
                     renameBuffer,
                     sizeof(renameBuffer),
@@ -277,17 +375,65 @@ void GameObjectHierarchy::createFrame(bool allowEditing) {
                 openRenamePopup = true;
             }
 
-            if (ImGui::MenuItem("Duplizieren")) {
+            if (ImGui::MenuItem("Duplicate")) {
                 pendingCloneId = object.id;
             }
 
-            if (ImGui::MenuItem("Loeschen")) {
+            if (modInstCamData && modInstCamData->micProjectScripts && !modInstCamData->micProjectScripts->Name().empty() &&
+                ImGui::MenuItem("Create Prefab from GameObject...")) {
+                prefabSourceId = object.id;
+                prefabProjectRevision = modInstCamData->micProjectScripts->ProjectRevision();
+                prefabSceneRevision = modInstCamData->micSceneRevision;
+                prefabIncludeChildren = false;
+                prefabFile.fill(0);
+                prefabCreateFailed = false;
+                openPrefabPopup = true;
+            }
+            if (const auto& link = object.instance->getPrefabLink();
+                link && modInstCamData && modInstCamData->micQueuePrefabLinkEdit) {
+                using Edit = ModelInstanceCamData::PrefabLinkEdit;
+                if (ImGui::BeginMenu("Prefab Instance")) {
+                    ImGui::TextDisabled("%s: %s", link->project.c_str(), link->reference.c_str());
+                    const auto* project = modInstCamData->micProjectScripts;
+                    const bool sameProject = project && project->Name() == link->project;
+                    if (ImGui::BeginMenu(link->IsTree() ? "Apply Prefab Tree Settings..." : "Apply Prefab Settings...", sameProject)) {
+                        ImGui::TextWrapped("%s", link->IsTree()
+                            ? "Overwrites supported settings for every member in the source prefab. Scene Undo cannot revert this file edit."
+                            : "Overwrites settings in the source prefab. Scene Undo cannot revert this file edit.");
+                        if (ImGui::MenuItem(link->IsTree() ? "Overwrite Prefab Tree Settings" : "Overwrite Prefab Settings"))
+                            modInstCamData->micQueuePrefabLinkEdit(object.instance, Edit::ApplySettings);
+                        ImGui::EndMenu();
+                    }
+                    if (ImGui::MenuItem(link->IsTree() ? "Revert Prefab Tree Settings" : "Revert Prefab Settings", nullptr, false, sameProject))
+                        modInstCamData->micQueuePrefabLinkEdit(object.instance, Edit::RevertSettings);
+                    if (link->IsTree() && ImGui::MenuItem("Restore Prefab Tree Parenting", nullptr, false, sameProject))
+                        modInstCamData->micQueuePrefabLinkEdit(object.instance, Edit::RestoreTreeParents);
+                    if (ImGui::MenuItem(link->IsTree() ? "Unpack Prefab Tree" : "Unpack Prefab"))
+                        modInstCamData->micQueuePrefabLinkEdit(object.instance, Edit::Unpack);
+                    ImGui::EndMenu();
+                }
+            }
+            inspectorWindow.drawScriptContextActions(object);
+
+            if (ImGui::MenuItem("Delete")) {
                 pendingDeleteId = object.id;
             }
 
             ImGui::EndPopup();
         }
-    }
+        return open;
+    };
+
+    const auto drawBranch = [&](const auto& self, std::size_t i) -> void {
+        if (!drawRow(i) || children[i].empty()) return;
+        // Indentation only: row and popup IDs stay stable when a row is reparented.
+        ImGui::Indent();
+        for (const auto child : children[i]) self(self, child);
+        ImGui::Unindent();
+    };
+    for (std::size_t i = 0; i < parents.size(); ++i)
+        if (!parents[i]) drawBranch(drawBranch, i);
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) clickCandidate = 0;
 
     // L�schen nach der Darstellung.
     if (pendingDeleteId != 0) {
@@ -328,7 +474,7 @@ void GameObjectHierarchy::createFrame(bool allowEditing) {
                     ) == instances.end();
 
                 if (removed) {
-                    const auto model = object->instance->getModel();
+                    const auto model = instance->getModel();
                     const std::string modelPath = model->getModelFileName();
 
                     const bool modelStillUsed = std::any_of(
@@ -342,8 +488,7 @@ void GameObjectHierarchy::createFrame(bool allowEditing) {
 
                     const bool removedSelectedObject = selectedId == pendingDeleteId;
 
-                    gameObjects.erase(object);
-
+                    // The renderer retained the removed row for Undo; the old iterator is invalid.
                     if (removedSelectedObject) {
                         selectedId = 0;
                         selectedIndex = -1;
@@ -385,35 +530,14 @@ void GameObjectHierarchy::createFrame(bool allowEditing) {
         cloneGameObject(pendingCloneId, 1);
     }
 
-    // Drag-and-drop ver�ndert nur die Hierarchiereihenfolge.
-    if (pendingDragSource != 0 &&
-        pendingDragTarget != 0 &&
-        pendingDragSource != pendingDragTarget) {
-
-        auto source = findObject(pendingDragSource);
-        auto target = findObject(pendingDragTarget);
-
-        if (source != gameObjects.end() &&
-            target != gameObjects.end()) {
-
-            const auto sourceIndex =
-                std::distance(gameObjects.begin(), source);
-
-            auto targetIndex =
-                std::distance(gameObjects.begin(), target);
-
-            GameObject item = std::move(*source);
-            gameObjects.erase(source);
-
-            if (sourceIndex < targetIndex) {
-                --targetIndex;
-            }
-
-            // Einf�gen vor dem Zielobjekt.
-            gameObjects.insert(
-                gameObjects.begin() + targetIndex,
-                std::move(item)
-            );
+    if (pendingDragSource && pendingDragSource != pendingDragTarget) {
+        const auto source = findObject(pendingDragSource);
+        const auto target = findObject(pendingDragTarget);
+        if (source != gameObjects.end() && (!pendingDragTarget ||
+            (target != gameObjects.end() && target->instance && !target->instance->getSceneObjectId().empty()))) {
+            const std::string_view key = pendingDragTarget ? std::string_view(target->instance->getSceneObjectId()) : std::string_view{};
+            if (source->instance && source->instance->getSceneParentId() != key && !setParent(source->instance, key))
+                Logger::log(1, "Hierarchy: cannot change parent (invalid target, physics body, cycle or depth limit)\n");
         }
     }
 
@@ -428,15 +552,15 @@ void GameObjectHierarchy::createFrame(bool allowEditing) {
     }
 
     if (openRenamePopup) {
-        ImGui::OpenPopup("Umbenennen");
+        ImGui::OpenPopup("Rename");
     }
 
     if (allowEditing && ImGui::BeginPopupModal(
-        "Umbenennen",
+        "Rename",
         nullptr,
         ImGuiWindowFlags_AlwaysAutoResize)) {
 
-        ImGui::Text("Neuen Namen eingeben:");
+        ImGui::Text("Enter new name:");
         ImGui::InputText(
             "##Name",
             renameBuffer,
@@ -449,7 +573,11 @@ void GameObjectHierarchy::createFrame(bool allowEditing) {
             const auto object = findObject(renameId);
 
             if (object != gameObjects.end()) {
-                object->name = renameBuffer;
+                if (*renameBuffer) {
+                    object->name = renameBuffer;
+                    object->instance->setObjectName(object->name);
+                    modInstCamData->micSetConfigDirtyCallbackFunction(true);
+                }
 
                 if (selectedId == object->id) {
                     inspectorWindow.setData(object->name, object->fileType);
@@ -462,11 +590,35 @@ void GameObjectHierarchy::createFrame(bool allowEditing) {
 
         ImGui::SameLine();
 
-        if (ImGui::Button("Abbrechen")) {
+        if (ImGui::Button("Cancel")) {
             renameId = 0;
             ImGui::CloseCurrentPopup();
         }
 
+        ImGui::EndPopup();
+    }
+    if (openPrefabPopup) ImGui::OpenPopup("Create Prefab");
+    if (allowEditing && ImGui::BeginPopupModal("Create Prefab", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        const auto source = findObject(prefabSourceId);
+        const bool valid = source != gameObjects.end() && modInstCamData && modInstCamData->micCreatePrefab &&
+            modInstCamData->micProjectScripts && modInstCamData->micProjectScripts->ProjectRevision() == prefabProjectRevision &&
+            modInstCamData->micSceneRevision == prefabSceneRevision;
+        ImGui::TextUnformatted("Save a new asset in Assets/Prefabs. Existing files are not overwritten.");
+        ImGui::InputText("Filename (.prefab)", prefabFile.data(), prefabFile.size());
+        if (ImGui::Checkbox("Include children (v2)", &prefabIncludeChildren)) prefabCreateFailed = false;
+        ImGui::BeginDisabled(!valid || !prefabFile.front());
+        if (ImGui::Button("Create")) {
+            std::string file = prefabFile.data();
+            if (!file.ends_with(".prefab")) file += ".prefab";
+            prefabCreateFailed = !modInstCamData->micCreatePrefab(source->instance, source->name, file, prefabIncludeChildren);
+            if (!prefabCreateFailed) ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+        if (prefabCreateFailed) ImGui::TextWrapped("%s", prefabIncludeChildren
+            ? "Cannot export subtree. Check the filename, project-local assets, hierarchy limits and script references outside the subtree."
+            : "Cannot create prefab. Check the filename, existing files and project-local model/audio assets.");
         ImGui::EndPopup();
     }
     ImGui::Text("");

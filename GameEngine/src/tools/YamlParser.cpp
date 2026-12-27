@@ -3,6 +3,8 @@
 #include <tuple>
 
 #include "YamlParser.h"
+#include "../ui/GameUIYaml.h"
+#include "../scripting/ProjectScripts.h"
 #include "../model/AssimpModel.h"
 #include "../model/AssimpInstance.h"
 #include "Camera.h"
@@ -75,10 +77,20 @@ YAML::Emitter& operator<<(YAML::Emitter& out, const timeOfDay& tofd) {
 YAML::Emitter& operator<<(YAML::Emitter& out, const InstanceSettings& settings) {
   out << YAML::Key << "model-file";
   out << YAML::Value << settings.isModelFile;
+  YAML::EmitSceneObjectIds(out, settings);
+  YAML::EmitPrefabLink(out, settings);
+  if (!settings.isObjectName.empty()) out << YAML::Key << "object-name" << YAML::Value << settings.isObjectName;
+  if (!settings.isGameplay.empty()) {
+    out << YAML::Key << "gameplay" << YAML::Value << scripting::EncodeGameplayObject(settings.isGameplay);
+  }
+  if (!settings.isScripting.empty()) {
+    out << YAML::Key << "scripting" << YAML::Value << scripting::EncodeScriptSettings(settings.isScripting);
+  }
   if (!settings.isAudioAnimationMarkers.empty()) {
     out << YAML::Key << "audio-animation-markers" << YAML::Value
         << YAML::convert<std::vector<AudioAnimationMarker>>::encode(settings.isAudioAnimationMarkers);
   }
+  YAML::EmitGameplayAnimationMarkers(out, settings);
   if (!settings.isAudioSources.empty()) {
     out << YAML::Key << "audio-sources" << YAML::Value << YAML::convert<AudioSourceSettingsMap>::encode(settings.isAudioSources);
   }
@@ -116,6 +128,7 @@ YAML::Emitter& operator<<(YAML::Emitter& out, const InstanceSettings& settings) 
     out << YAML::Key << "head-anim-up-down-timestamp";
     out << YAML::Value << settings.isHeadUpDownMove;
   }
+  YAML::EmitScriptNavigation(out, settings);
   out << YAML::Key << "enable-navigation";
   out << YAML::Value << settings.isNavigationEnabled;
   out << YAML::Key << "path-target-instance";
@@ -126,6 +139,7 @@ YAML::Emitter& operator<<(YAML::Emitter& out, const InstanceSettings& settings) 
 YAML::Emitter& operator<<(YAML::Emitter& out, const CameraSettings& settings) {
   out << YAML::Key << "camera-name";
   out << YAML::Value << settings.csCamName;
+  YAML::EmitPlayVisibilityMask(out, settings);
   out << YAML::Key << "position";
   out << YAML::Value << settings.csWorldPosition;
   out << YAML::Key << "view-azimuth";
@@ -1087,6 +1101,10 @@ glm::vec3 YamlParser::getLightSourceColor() {
   return lightCol;
 }
 
+std::optional<game_ui::Document> YamlParser::getGameUI() const {
+  return game_ui::Decode(mYamlNode["game-ui"]);
+}
+
 std::vector<PointLight> YamlParser::getPointLights() {
   std::vector<PointLight> lights;
   if (!hasKey("point-lights")) return lights;
@@ -1207,6 +1225,9 @@ bool YamlParser::createConfigFile(VkRenderData renderData, ModelInstanceCamData 
   mYamlEmit << YAML::BeginMap;
   mYamlEmit << YAML::Key << "version";
   mYamlEmit << YAML::Value << mYamlConfigFileVersion;
+  if (modInstCamData.micProjectScripts) {
+    mYamlEmit << YAML::Key << "project" << YAML::Value << modInstCamData.micProjectScripts->Name();
+  }
   mYamlEmit << YAML::EndMap;
 
   mYamlEmit << YAML::Newline;
@@ -1282,6 +1303,12 @@ bool YamlParser::createConfigFile(VkRenderData renderData, ModelInstanceCamData 
       mYamlEmit << YAML::EndMap;
     }
     mYamlEmit << YAML::EndSeq << YAML::EndMap << YAML::Newline;
+  }
+
+  if (!modInstCamData.micGameUI.empty()) {
+    const auto ui = game_ui::Encode(modInstCamData.micGameUI);
+    if (!ui.IsMap()) return false;
+    mYamlEmit << YAML::BeginMap << YAML::Key << "game-ui" << YAML::Value << ui << YAML::EndMap << YAML::Newline;
   }
 
   const auto& mix = modInstCamData.micAudioMix;
@@ -1377,6 +1404,13 @@ bool YamlParser::createConfigFile(VkRenderData renderData, ModelInstanceCamData 
   mYamlEmit << YAML::Value;
   mYamlEmit << YAML::BeginSeq;
 
+  std::vector<scene_object_ids::Link> graph;
+  for (const auto& instance : modInstCamData.micAssimpInstances) {
+    if (instance->getModel()->getTriangleCount() != 0)
+      graph.push_back({instance->getSceneObjectId(), instance->getSceneParentId(), instance->supportsAuthoredParenting()});
+  }
+  const auto parents = scene_object_ids::ResolveParents(graph);
+  std::size_t authorIndex = 0;
   for (const auto& instance : modInstCamData.micAssimpInstances) {
     /* skip null instance */
     if (instance->getModel()->getTriangleCount() == 0) {
@@ -1384,6 +1418,7 @@ bool YamlParser::createConfigFile(VkRenderData renderData, ModelInstanceCamData 
     }
 
     InstanceSettings instSettings = instance->getInstanceSettings();
+    if (!parents[authorIndex++]) instSettings.isSceneParentId.clear();
 
     mYamlEmit << YAML::BeginMap;
     mYamlEmit << instSettings;

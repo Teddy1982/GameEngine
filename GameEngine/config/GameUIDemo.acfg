@@ -1,0 +1,415 @@
+# Application viewer config file
+version: 10.0
+project: demo
+
+settings:
+  selected-model: 1
+  selected-instance: 0
+  selected-camera: 0
+  selected-level: -1
+  highlight-selection: false
+  interaction-enabled: false
+  interaction-min-range: 1.5
+  interaction-max-range: 10
+  interaction-fov: 45
+  gravity-enabled: false
+  level-collision-ground-slope: 0
+  level-collision-max-stairstep-height: 3
+  inverse-kinematics-enabled: false
+  inverse-kinematics-iterations: 10
+  navigation-enabled: false
+  skybox-enabled: false
+  fog-density: 0
+  light-source-angle-east-west: 40
+  light-source-angle-north-south: 40
+  light-source-intensity: 1
+  light-source-color: [1, 1, 1]
+  time-of-day-enabled: false
+  time-of-day-scaling: 10
+  time-of-day-preset: 7
+
+game-ui:
+  version: 1
+  nodes:
+    - id: 75010000-0000-0000-0000-000000000001
+      name: HUD
+      kind: canvas
+      anchor-min: [0, 0]
+      anchor-max: [0, 0]
+      pivot: [0, 0]
+      position: [0, 0]
+      size: [100, 40]
+      scale: [1, 1]
+      reference-size: [1280, 720]
+      color: [1, 1, 1, 1]
+      hover-color: [0.85, 0.85, 0.85, 1]
+      press-color: [0.65, 0.65, 0.65, 1]
+      fill-color: [0.3, 0.8, 0.35, 1]
+      visible: true
+      enabled: true
+      z-order: 0
+      text: ""
+      image: ""
+      font: ""
+      font-size: 24
+      value: 0
+      maximum: 100
+    - id: 75010000-0000-0000-0000-000000000002
+      name: HealthBar
+      kind: progress-bar
+      parent: 75010000-0000-0000-0000-000000000001
+      anchor-min: [0, 0]
+      anchor-max: [0, 0]
+      pivot: [0, 0]
+      position: [24, 24]
+      size: [220, 22]
+      scale: [1, 1]
+      reference-size: [1920, 1080]
+      color: [0.12, 0.12, 0.12, 0.85]
+      hover-color: [0.85, 0.85, 0.85, 1]
+      press-color: [0.65, 0.65, 0.65, 1]
+      fill-color: [0.9, 0.18, 0.2, 1]
+      visible: true
+      enabled: true
+      z-order: 0
+      text: ""
+      image: ""
+      font: ""
+      font-size: 24
+      value: 75
+      maximum: 100
+      progress-binding:
+        object: 75010000-0000-0000-0000-000000000100
+        value: Health
+        maximum: MaxHealth
+    - id: 75010000-0000-0000-0000-000000000003
+      name: StaminaBar
+      kind: progress-bar
+      parent: 75010000-0000-0000-0000-000000000001
+      anchor-min: [0, 0]
+      anchor-max: [0, 0]
+      pivot: [0, 0]
+      position: [24, 54]
+      size: [220, 16]
+      scale: [1, 1]
+      reference-size: [1920, 1080]
+      color: [0.12, 0.12, 0.12, 0.85]
+      hover-color: [0.85, 0.85, 0.85, 1]
+      press-color: [0.65, 0.65, 0.65, 1]
+      fill-color: [0.22, 0.8, 0.38, 1]
+      visible: true
+      enabled: true
+      z-order: 0
+      text: ""
+      image: ""
+      font: ""
+      font-size: 24
+      value: 60
+      maximum: 100
+    - id: 75010000-0000-0000-0000-000000000004
+      name: Score
+      kind: text
+      parent: 75010000-0000-0000-0000-000000000001
+      anchor-min: [0, 0]
+      anchor-max: [0, 0]
+      pivot: [0, 0]
+      position: [24, 78]
+      size: [720, 36]
+      scale: [1, 1]
+      reference-size: [1920, 1080]
+      color: [1, 1, 1, 1]
+      hover-color: [0.85, 0.85, 0.85, 1]
+      press-color: [0.65, 0.65, 0.65, 1]
+      fill-color: [0.3, 0.8, 0.35, 1]
+      visible: true
+      enabled: true
+      z-order: 0
+      text: "Score: 0"
+      image: ""
+      font: ""
+      font-size: 24
+      value: 0
+      maximum: 100
+    - id: 75010000-0000-0000-0000-000000000005
+      name: PauseMenu
+      kind: panel
+      modal: true
+      parent: 75010000-0000-0000-0000-000000000001
+      anchor-min: [0.5, 0.5]
+      anchor-max: [0.5, 0.5]
+      pivot: [0.5, 0.5]
+      position: [0, 0]
+      size: [320, 350]
+      scale: [1, 1]
+      reference-size: [1920, 1080]
+      color: [0.1, 0.12, 0.18, 0.9]
+      hover-color: [0.85, 0.85, 0.85, 1]
+      press-color: [0.65, 0.65, 0.65, 1]
+      fill-color: [0.3, 0.8, 0.35, 1]
+      visible: true
+      enabled: true
+      z-order: 0
+      text: ""
+      image: ""
+      font: ""
+      font-size: 24
+      value: 0
+      maximum: 100
+    - {id: 75010000-0000-0000-0000-000000000012, parent: 75010000-0000-0000-0000-000000000005, kind: checkbox, name: ShowStamina, position: [60, 76], size: [220, 34], text: Show stamina, checked: true, color: [0.35, 0.4, 0.5, 1]}
+    - {id: 75010000-0000-0000-0000-000000000013, parent: 75010000-0000-0000-0000-000000000005, kind: text, name: EffectsVolumeLabel, position: [60, 120], size: [220, 30], text: 'Effects volume: 100%'}
+    - {id: 75010000-0000-0000-0000-000000000014, parent: 75010000-0000-0000-0000-000000000005, kind: slider, name: EffectsVolume, position: [60, 156], size: [200, 24], maximum: 1, value: 1, color: [0.35, 0.4, 0.5, 1]}
+    - {id: 75010000-0000-0000-0000-000000000015, parent: 75010000-0000-0000-0000-000000000005, kind: text-input, name: PlayerName, position: [60, 190], size: [200, 36], text: Player, color: [0.19, 0.23, 0.32, 1], hover-color: [0.26, 0.32, 0.42, 1]}
+    - {id: 75010000-0000-0000-0000-000000000016, parent: 75010000-0000-0000-0000-000000000005, kind: dropdown, name: HUDStyle, position: [60, 232], size: [200, 36], options: [HUD Normal, HUD Compact], selected-option: 0, color: [0.19, 0.23, 0.32, 1], hover-color: [0.26, 0.32, 0.42, 1]}
+    - {id: 75010000-0000-0000-0000-000000000017, parent: 75010000-0000-0000-0000-000000000005, kind: scroll-view, name: PauseHelp, position: [326, 50], size: [220, 108], content-height: 204, content-width: 364, color: [0.12, 0.16, 0.23, 1], fill-color: [0.36, 0.55, 0.8, 1]}
+    - {id: 75010000-0000-0000-0000-000000000018, parent: 75010000-0000-0000-0000-000000000017, kind: text, name: HelpTop, position: [10, 8], size: [350, 76], font-size: 20, text: "Controls (scroll both ways)\nF2: Damage / F3: Sprint\nF4: Open the pause menu"}
+    - {id: 75010000-0000-0000-0000-000000000019, parent: 75010000-0000-0000-0000-000000000017, kind: text, name: HelpBottom, position: [10, 112], size: [198, 84], font-size: 20, text: "F4: Pause\nEnter: Confirm\nTab: Next control"}
+    - id: 75010000-0000-0000-0000-000000000006
+      name: Resume
+      kind: button
+      parent: 75010000-0000-0000-0000-000000000005
+      anchor-min: [0, 0]
+      anchor-max: [0, 0]
+      pivot: [0, 0]
+      position: [60, 284]
+      size: [200, 46]
+      scale: [1, 1]
+      reference-size: [1920, 1080]
+      color: [0.22, 0.35, 0.55, 1]
+      hover-color: [0.32, 0.5, 0.75, 1]
+      press-color: [0.16, 0.25, 0.4, 1]
+      fill-color: [0.3, 0.8, 0.35, 1]
+      visible: true
+      enabled: true
+      z-order: 0
+      text: Resume
+      image: ""
+      font: ""
+      font-size: 24
+      value: 0
+      maximum: 100
+    - id: 75010000-0000-0000-0000-000000000007
+      name: GameOverPanel
+      kind: panel
+      modal: true
+      parent: 75010000-0000-0000-0000-000000000001
+      anchor-min: [0.5, 0.5]
+      anchor-max: [0.5, 0.5]
+      pivot: [0.5, 0.5]
+      position: [0, 0]
+      size: [400, 250]
+      scale: [1, 1]
+      reference-size: [1920, 1080]
+      color: [0.22, 0.04, 0.07, 0.95]
+      hover-color: [0.85, 0.85, 0.85, 1]
+      press-color: [0.65, 0.65, 0.65, 1]
+      fill-color: [0.3, 0.8, 0.35, 1]
+      visible: false
+      enabled: true
+      z-order: 0
+      text: ""
+      image: ""
+      font: ""
+      font-size: 24
+      value: 0
+      maximum: 100
+    - id: 75010000-0000-0000-0000-000000000008
+      name: Retry
+      kind: button
+      parent: 75010000-0000-0000-0000-000000000007
+      anchor-min: [0, 0]
+      anchor-max: [0, 0]
+      pivot: [0, 0]
+      position: [100, 150]
+      size: [200, 46]
+      scale: [1, 1]
+      reference-size: [1920, 1080]
+      color: [0.6, 0.18, 0.22, 1]
+      hover-color: [0.85, 0.85, 0.85, 1]
+      press-color: [0.65, 0.65, 0.65, 1]
+      fill-color: [0.3, 0.8, 0.35, 1]
+      visible: true
+      enabled: true
+      z-order: -1
+      text: ""
+      image: ""
+      font: ""
+      font-size: 24
+      value: 0
+      maximum: 100
+    - id: 75010000-0000-0000-0000-000000000009
+      name: PauseTitle
+      kind: text
+      parent: 75010000-0000-0000-0000-000000000005
+      anchor-min: [0, 0]
+      anchor-max: [0, 0]
+      pivot: [0, 0]
+      position: [32, 30]
+      size: [240, 40]
+      scale: [1, 1]
+      reference-size: [1920, 1080]
+      color: [1, 1, 1, 1]
+      hover-color: [0.85, 0.85, 0.85, 1]
+      press-color: [0.65, 0.65, 0.65, 1]
+      fill-color: [0.3, 0.8, 0.35, 1]
+      visible: true
+      enabled: true
+      z-order: 0
+      text: Paused
+      image: ""
+      font: ""
+      font-size: 24
+      value: 0
+      maximum: 100
+    - id: 75010000-0000-0000-0000-000000000010
+      name: GameOverTitle
+      kind: text
+      parent: 75010000-0000-0000-0000-000000000007
+      anchor-min: [0, 0]
+      anchor-max: [0, 0]
+      pivot: [0, 0]
+      position: [32, 30]
+      size: [320, 40]
+      scale: [1, 1]
+      reference-size: [1920, 1080]
+      color: [1, 1, 1, 1]
+      hover-color: [0.85, 0.85, 0.85, 1]
+      press-color: [0.65, 0.65, 0.65, 1]
+      fill-color: [0.3, 0.8, 0.35, 1]
+      visible: true
+      enabled: true
+      z-order: 0
+      text: Game Over
+      image: ""
+      font: ""
+      font-size: 24
+      value: 0
+      maximum: 100
+    - id: 75010000-0000-0000-0000-000000000011
+      name: HudIcon
+      kind: image
+      parent: 75010000-0000-0000-0000-000000000001
+      anchor-min: [0, 0]
+      anchor-max: [0, 0]
+      pivot: [0, 0]
+      position: [256, 21]
+      size: [32, 32]
+      scale: [1, 1]
+      reference-size: [1920, 1080]
+      color: [1, 1, 1, 1]
+      hover-color: [0.85, 0.85, 0.85, 1]
+      press-color: [0.65, 0.65, 0.65, 1]
+      fill-color: [0.3, 0.8, 0.35, 1]
+      visible: true
+      enabled: true
+      z-order: 0
+      text: ""
+      image: Textures/GameUI/hud-diamond.png
+      font: ""
+      font-size: 24
+      value: 0
+      maximum: 100
+    - id: 1fa9c446-6d31-4b95-909b-16c753851504
+      name: Image
+      kind: image
+      parent: 75010000-0000-0000-0000-000000000007
+      anchor-min: [0, 0]
+      anchor-max: [0, 0]
+      pivot: [0, 0]
+      position: [100, 150]
+      size: [200, 46]
+      scale: [1, 1]
+      reference-size: [1920, 1080]
+      color: [1, 1, 1, 1]
+      hover-color: [0.85, 0.85, 0.85, 1]
+      press-color: [0.65, 0.65, 0.65, 1]
+      fill-color: [0.3, 0.8, 0.35, 1]
+      visible: true
+      enabled: true
+      z-order: 1
+      text: ""
+      image: Textures/GameUI/meinStyle.png
+      font: ""
+      font-size: 24
+      value: 0
+      maximum: 100
+
+audio-mix:
+  music-volume: 64
+  sound-volume: 24
+  dialog-volume: 128
+
+cameras:
+  - camera-name: FreeCam
+    position: [5, 5, 5]
+    view-azimuth: 310
+    view-elevation: -15
+    camera-type: 0
+    camera-projection: 0
+    field-of-view: 90
+
+models:
+  - model-name: Voxel.glb
+    model-file: projects/demo/Assets/Models/Voxel/Voxel.glb
+    is-nav-target: false
+    physx:
+      body: 0
+      enabled: true
+      collide-with-level: true
+      collider: capsule
+      shape-role: simulation
+      box-min:
+        - -0.5
+        - -0.5
+        - -0.5
+      box-max:
+        - 0.5
+        - 0.5
+        - 0.5
+      sphere:
+        - 0
+        - 0
+        - 0
+        - 0.5
+      capsule-dimensions:
+        - 0.35
+        - 0.9
+      capsule-offset:
+        - 0
+        - 0.9
+        - 0
+      capsule-segments:
+        - 12
+        - 24
+      mass: 1
+      hit-zones:
+        []
+    forward-speed-factor: 4
+
+node-trees:
+  []
+
+instances:
+  - model-file: Voxel.glb
+    object-id: 75010000-0000-0000-0000-000000000100
+    object-name: UI Controller
+    scripting:
+      variables:
+        Health:
+          type: int
+          value: 100
+        MaxHealth:
+          type: int
+          value: 100
+      components:
+        - class: Example.GameUIDemo
+          project: demo
+    position: [0, -20, 0]
+    rotation: [0, 0, 0]
+    scale: 1
+    swap-axes: false
+    1st-anim-clip-number: 0
+    2nd-anim-clip-number: 0
+    anim-clip-speed: 1
+    anim-blend-factor: 0
+    enable-navigation: false
+    path-target-instance: -1

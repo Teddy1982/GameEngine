@@ -4,6 +4,7 @@
 #include <vector>
 
 #include <imgui.h>
+#include "../editor/GameUIEditor.h"
 
 #include "VkRenderData.h"
 #include "../model/AssimpModel.h"
@@ -31,6 +32,7 @@ class UserInterface {
     void createFrameLevel();
     void resetPositionWindowOctreeView();
     void createStatusBar();
+    void drawPrefabViewportDrop(const glm::mat4& projectionView, glm::vec2 origin, glm::vec2 size);
 
     void render();
     void cleanup();
@@ -41,6 +43,7 @@ class UserInterface {
     VkRenderData* renderData;
 
 private:
+    ImGuiID mSceneDockspace = 0;
     void createPointLightsWindow();
     void createSsaoWindow();
     bool mSsaoWindowOpen = false;
@@ -65,8 +68,10 @@ private:
     bool mInstancePosWindowOpen = false;
     bool mStatusBarVisible = true;
     bool mLoadedLevels = true;
-    bool mShowGameObjects = true;
     bool mShowLevelSettings = false;
+    bool mShowGameUIEditor = false;
+    game_ui::EditorAssets mGameUIEditorAssets;
+    bool mShowGameObjects = true;
 
     bool mControlsWindowOpen = false;
 

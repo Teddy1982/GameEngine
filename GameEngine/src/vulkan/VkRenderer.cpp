@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <iterator>
 #include <set>
+#include <utility>
 
 #define VMA_IMPLEMENTATION
 #include <vk_mem_alloc.h>
@@ -34,14 +35,41 @@
 #include "../model/InstanceSettings.h"
 #include "../model/AssimpSettingsContainer.h"
 #include "../tools/YamlParser.h"
+#include "../tools/PrefabAssets.h"
+#include "../tools/SceneObjectIds.h"
 #include "../tools/Tools.h"
 
 #include "../tools/Logger.h"
 #include "../tools/AudioManager.h"
+#include "../scripting/ScriptInstanceActor.h"
 #include "../editor/User_interface_globals.h"
 
 VkRenderer::VkRenderer(GLFWwindow *window) {
   mRenderData.rdWindow = window;
+  mModelInstCamData.micProjectScripts = &mProjectScripts;
+  mModelInstCamData.micCreatePrefab = [this](const auto& instance, std::string_view name, std::string_view reference, bool includeChildren) {
+    return createPrefab(instance, name, reference, includeChildren);
+  };
+  const auto queuePrefab = [this](std::string_view reference, std::optional<glm::vec3> position) {
+    if (mRenderData.rdApplicationMode != appMode::edit || mProjectScripts.Name().empty() ||
+        (position && !scripting::IsFinite(*position))) return;
+    mModelInstCamData.micEditorPrefabStatus.clear();
+    mModelInstCamData.micEditorPrefabFailed = false;
+    mEditorPrefabRequest = EditorPrefabRequest{std::string(reference), mProjectScripts.ProjectRevision(),
+        mModelInstCamData.micSceneRevision, position};
+  };
+  mModelInstCamData.micQueueEditorPrefab = [queuePrefab](std::string_view reference) { queuePrefab(reference, {}); };
+  mModelInstCamData.micQueueViewportPrefab = [queuePrefab](std::string_view reference, glm::vec3 position) {
+    queuePrefab(reference, position);
+  };
+  mModelInstCamData.micQueuePrefabLinkEdit = [this](const auto& instance, auto edit) {
+    if (!instance || mRenderData.rdApplicationMode != appMode::edit) return;
+    const auto& link = instance->getPrefabLink();
+    if (link) mEditorPrefabLinkRequest = EditorPrefabLinkRequest{instance, edit, *link,
+        mProjectScripts.ProjectRevision(), mModelInstCamData.micSceneRevision};
+  };
+  const auto projects = mProjectScripts.Projects();
+  if (projects.size() == 1) mProjectScripts.Select(projects.front());
 }
 
 void VkRenderer::attachAudio(AudioManager& audio) {
@@ -367,13 +395,12 @@ ModelInstanceCamData& VkRenderer::getModInstCamData() {
 }
 
 bool VkRenderer::loadConfigFile(std::string configFileName) {
+  if (mProjectScripts.IsCompiling()) return false;
+  mPlayAfterScriptBuild = false;
   YamlParser parser;
   if (!parser.loadYamlFile(configFileName)) {
     return false;
   }
-
-  levelHierarchy.resetLevelHierarchy();
-  gameObjectHierarchy.resetGameObjectHierarchy();
 
   std::string yamlFileVersion = parser.getFileVersion();
   if (yamlFileVersion.empty()) {
@@ -381,9 +408,22 @@ bool VkRenderer::loadConfigFile(std::string configFileName) {
     return false;
   }
 
+  auto ui = parser.getGameUI();
+  if (!ui) {
+    Logger::log(1, "Scene: invalid game-ui in '%s'\n", configFileName.c_str());
+    return false;
+  }
   /* we delete all models and instances at this point, the requesting dialog has been confirmed */
   removeAllModelsAndInstances();
+  mModelInstCamData.micGameUI = std::move(*ui);
 
+  const bool hasProject = parser.hasKey("project");
+  if (hasProject) {
+    std::string sceneProject;
+    if (!parser.getValue("project", sceneProject) || !mProjectScripts.Select(sceneProject, true)) {
+      mProjectScripts.Select("");
+    }
+  }
   mModelInstCamData.micSoundAssets = parser.getSoundAssets();
   if (auto* audio = mModelInstCamData.micAudioManager) audio->setSoundAssets(mModelInstCamData.micSoundAssets);
 
@@ -507,12 +547,27 @@ bool VkRenderer::loadConfigFile(std::string configFileName) {
     return false;
   }
 
+  try {
+    if (const auto changed = scene_object_ids::Repair(savedInstanceSettings); changed != 0)
+      Logger::log(1, "Scene: initialized or repaired %zu object IDs; save the scene to retain them\n", changed);
+  } catch (const std::exception& e) {
+    Logger::log(1, "Scene: could not initialize object IDs: %s\n", e.what());
+    return false;
+  }
   for (const auto& instSettings : savedInstanceSettings) {
-    std::shared_ptr<AssimpInstance> newInstance = addInstance(getModel(instSettings.isModelFile), false);
-    newInstance->setInstanceSettings(instSettings);
+    auto newInstance = addInstance(getModel(instSettings.isModelFile), false, instSettings.isSceneObjectId);
+    if (!newInstance) return false;
+    auto settings = instSettings;
+    for (auto& slot : settings.isScripting.components) {
+      if (slot.project.empty()) {
+        // The pre-project example had a global ID. It now belongs to demo.
+        slot.project = slot.classId == "Example.RotateActor" && !hasProject ? "demo" : mProjectScripts.Name();
+      }
+    }
+    newInstance->setInstanceSettings(std::move(settings));
 
     GameObject gameObject;
-    gameObject.name = instSettings.isModelFile;
+    gameObject.name = instSettings.isObjectName.empty() ? instSettings.isModelFile : instSettings.isObjectName;
     gameObject.instance = newInstance;
     gameObject.fileType = FileType::MODEL;
     gameObjectHierarchy.addGameObject(gameObject);
@@ -633,6 +688,8 @@ bool VkRenderer::loadConfigFile(std::string configFileName) {
 }
 
 bool VkRenderer::saveConfigFile(std::string configFileName) {
+  if (mRenderData.rdApplicationMode == appMode::play) return false;
+  finishEditorPoseEdit();
   YamlParser parser;
   if (!parser.createConfigFile(mRenderData, mModelInstCamData)) {
     Logger::log(1, "%s error: could not create YAML config file!\n", __FUNCTION__);
@@ -685,14 +742,22 @@ void VkRenderer::rememberSceneSettings() {
 }
 
 void VkRenderer::createEmptyConfig() {
-  gameObjectHierarchy.resetGameObjectHierarchy();
-  levelHierarchy.resetLevelHierarchy();
+  if (mProjectScripts.IsCompiling()) return;
+  mPlayAfterScriptBuild = false;
   removeAllModelsAndInstances();
   userInterface.resetPositionWindowOctreeView();
   loadDefaultFreeCam();
 }
 
+bool VkRenderer::launchGame(std::string config) {
+  if (!loadConfigFile(std::move(config))) return false;
+  mStandaloneGame = true;
+  setAppMode(appMode::play);
+  return mRenderData.rdApplicationMode == appMode::play || mPlayAfterScriptBuild;
+}
+
 void VkRenderer::requestExitApplication() {
+  if (mStandaloneGame) { doExitApplication(); return; }
   // Play has no menu or confirmation dialogs.
   if (mRenderData.rdApplicationMode == appMode::play) {
     setAppMode(appMode::edit);
@@ -704,7 +769,14 @@ void VkRenderer::doExitApplication() {
   mApplicationRunning = false;
 }
 
+void VkRenderer::finishEditorPoseEdit() {
+  mMouseMove = false;
+  if (mModelInstCamData.micSettingsContainer && mModelInstCamData.micSettingsContainer->finishPoseEdit())
+    setConfigDirtyFlag(true);
+}
+
 void VkRenderer::undoLastOperation() {
+  finishEditorPoseEdit();
   if (mModelInstCamData.micSettingsContainer->getUndoSize() == 0) {
     return;
   }
@@ -730,6 +802,7 @@ void VkRenderer::undoLastOperation() {
 }
 
 void VkRenderer::redoLastOperation() {
+  finishEditorPoseEdit();
   if (mModelInstCamData.micSettingsContainer->getRedoSize() == 0) {
     return;
   }
@@ -794,6 +867,13 @@ void VkRenderer::clearUndoRedoStacks() {
 }
 
 void VkRenderer::removeAllModelsAndInstances() {
+  finishEditorPoseEdit();
+  if (mRenderData.rdApplicationMode == appMode::play) setAppMode(appMode::edit);
+  ++mModelInstCamData.micSceneRevision;
+  mModelInstCamData.micGameUI.clear();
+  mModelInstCamData.micSelectedGameUI.clear();
+  gameObjectHierarchy.resetGameObjectHierarchy();
+  levelHierarchy.resetLevelHierarchy();
   mRenderData.rdPointLights.clear();
   clearSkybox();
   mModelInstCamData.micAudioMix = {};
@@ -895,7 +975,7 @@ bool VkRenderer::deviceInit() {
   }
 
   /* force anisotropy */
-  /* Erforderliche Ger�tefeatures */
+  /* Erforderliche GerÃƒÂ¯Ã‚Â¿Ã‚Â½tefeatures */
   VkPhysicalDeviceFeatures requiredFeatures{};
   requiredFeatures.samplerAnisotropy = VK_TRUE;
   requiredFeatures.geometryShader = VK_TRUE;
@@ -1785,7 +1865,7 @@ void VkRenderer::updateDescriptorSets() {
     worldPosInfo.range = VK_WHOLE_SIZE;
 
     VkDescriptorBufferInfo selectionInfo{};
-    selectionInfo.buffer = mSelectedInstanceBuffer.buffer;
+    selectionInfo.buffer = mInstanceAppearanceBuffer.buffer;
     selectionInfo.offset = 0;
     selectionInfo.range = VK_WHOLE_SIZE;
 
@@ -1838,7 +1918,7 @@ void VkRenderer::updateDescriptorSets() {
     worldPosInfo.range = VK_WHOLE_SIZE;
 
     VkDescriptorBufferInfo selectionInfo{};
-    selectionInfo.buffer = mSelectedInstanceBuffer.buffer;
+    selectionInfo.buffer = mInstanceAppearanceBuffer.buffer;
     selectionInfo.offset = 0;
     selectionInfo.range = VK_WHOLE_SIZE;
 
@@ -1894,7 +1974,7 @@ void VkRenderer::updateDescriptorSets() {
     worldPosInfo.range = VK_WHOLE_SIZE;
 
     VkDescriptorBufferInfo selectionInfo{};
-    selectionInfo.buffer = mSelectedInstanceBuffer.buffer;
+    selectionInfo.buffer = mInstanceAppearanceBuffer.buffer;
     selectionInfo.offset = 0;
     selectionInfo.range = VK_WHOLE_SIZE;
 
@@ -1947,7 +2027,7 @@ void VkRenderer::updateDescriptorSets() {
     worldPosInfo.range = VK_WHOLE_SIZE;
 
     VkDescriptorBufferInfo selectionInfo{};
-    selectionInfo.buffer = mSelectedInstanceBuffer.buffer;
+    selectionInfo.buffer = mInstanceAppearanceBuffer.buffer;
     selectionInfo.offset = 0;
     selectionInfo.range = VK_WHOLE_SIZE;
 
@@ -2009,7 +2089,7 @@ void VkRenderer::updateDescriptorSets() {
     worldPosInfo.range = VK_WHOLE_SIZE;
 
     VkDescriptorBufferInfo selectionInfo{};
-    selectionInfo.buffer = mSelectedInstanceBuffer.buffer;
+    selectionInfo.buffer = mInstanceAppearanceBuffer.buffer;
     selectionInfo.offset = 0;
     selectionInfo.range = VK_WHOLE_SIZE;
 
@@ -2084,7 +2164,7 @@ void VkRenderer::updateDescriptorSets() {
     worldPosInfo.range = VK_WHOLE_SIZE;
 
     VkDescriptorBufferInfo selectionInfo{};
-    selectionInfo.buffer = mSelectedInstanceBuffer.buffer;
+    selectionInfo.buffer = mInstanceAppearanceBuffer.buffer;
     selectionInfo.offset = 0;
     selectionInfo.range = VK_WHOLE_SIZE;
 
@@ -2509,8 +2589,14 @@ bool VkRenderer::createSwapchain() {
     return false;
   }
 
+  auto replacement = swapChainBuildRet.value();
+  if (mRenderData.rdVkbSwapchain.swapchain && replacement.image_format != mRenderData.rdVkbSwapchain.image_format) {
+    Logger::log(1, "Vulkan: surface format changed; current scene render passes require a restart\n");
+    vkb::destroy_swapchain(replacement);
+    return false;
+  }
   vkb::destroy_swapchain(mRenderData.rdVkbSwapchain);
-  mRenderData.rdVkbSwapchain = swapChainBuildRet.value();
+  mRenderData.rdVkbSwapchain = replacement;
   mRenderData.rdSwapchainImages = swapChainBuildRet.value().get_images().value();
   mRenderData.rdSwapchainImageViews = swapChainBuildRet.value().get_image_views().value();
 
@@ -2521,11 +2607,13 @@ bool VkRenderer::recreateSwapchain() {
   /* handle minimize */
   glfwGetFramebufferSize(mRenderData.rdWindow, &mRenderData.rdWidth, &mRenderData.rdHeight);
   while (mRenderData.rdWidth == 0 || mRenderData.rdHeight == 0) {
-    glfwGetFramebufferSize(mRenderData.rdWindow, &mRenderData.rdWidth, &mRenderData.rdHeight);
+    if (!mApplicationRunning) return false;
     glfwWaitEvents();
+    glfwGetFramebufferSize(mRenderData.rdWindow, &mRenderData.rdWidth, &mRenderData.rdHeight);
   }
 
-  vkDeviceWaitIdle(mRenderData.rdVkbDevice.device);
+  if (vkDeviceWaitIdle(mRenderData.rdVkbDevice.device) != VK_SUCCESS) return false;
+  cancelGameUIPointer();
   mSsaoPass.releaseViewport(mRenderData);
 
   /* cleanup */
@@ -2542,12 +2630,19 @@ bool VkRenderer::recreateSwapchain() {
   vmaDestroyImage(mRenderData.rdAllocator, mRenderData.rdDepthImage, mRenderData.rdDepthImageAlloc);
 
   mRenderData.rdVkbSwapchain.destroy_image_views(mRenderData.rdSwapchainImageViews);
+  mRenderData.rdSwapchainImageViews.clear();
+  mRenderData.rdSelectionImageView = mRenderData.rdSceneNormalView = mRenderData.rdDepthImageView = VK_NULL_HANDLE;
+  mRenderData.rdSelectionImage = mRenderData.rdSceneNormalImage = mRenderData.rdDepthImage = VK_NULL_HANDLE;
+  mRenderData.rdSelectionImageAlloc = mRenderData.rdSceneNormalAlloc = mRenderData.rdDepthImageAlloc = nullptr;
 
   /* and recreate */
   if (!createSwapchain()) {
     Logger::log(1, "%s error: could not recreate swapchain\n", __FUNCTION__);
     return false;
   }
+
+  if (!SyncObjects::resetPresentation(mRenderData)) return false;
+  mGameUIRenderer.ResetUploadSlots(mRenderData.rdSwapchainImages.size());
 
   if (!createDepthBuffer()) {
     Logger::log(1, "%s error: could not recreate depth buffer\n", __FUNCTION__);
@@ -2574,6 +2669,8 @@ bool VkRenderer::createVertexBuffers() {
   }
 
 #ifdef GAMEENGINE_PHYSX
+  if (!initScriptDebugBuffer()) return false;
+
   if (!VertexBuffer::init(mRenderData, mAudioPreviewBuffer, 1024) ||
       !VertexBuffer::init(mRenderData, mPhysXBoundaryVertexBuffer, 1024) ||
       !VertexBuffer::init(mRenderData, mPhysXContactTriangleVertexBuffer, 1024)) {
@@ -2648,7 +2745,7 @@ bool VkRenderer::createSSBOs() {
     return false;
   }
 
-  if (!ShaderStorageBuffer::init(mRenderData, mSelectedInstanceBuffer)) {
+  if (!ShaderStorageBuffer::init(mRenderData, mInstanceAppearanceBuffer)) {
     Logger::log(1, "%s error: could not create selection SSBO\n", __FUNCTION__);
     return false;
   }
@@ -2947,6 +3044,8 @@ bool VkRenderer::createPipelines() {
   }
 #endif
 
+  if (!initScriptDebugPipelines(vertexShaderFile, fragmentShaderFile) || !mGameUIRenderer.Init(mRenderData)) return false;
+
   vertexShaderFile = "shader/skybox.vert.spv";
   fragmentShaderFile = "shader/skybox.frag.spv";
   if (!SkyboxPipeline::init(mRenderData, mRenderData.rdSkyboxPipelineLayout,
@@ -3086,6 +3185,8 @@ bool VkRenderer::addModel(std::string modelFileName, bool addInitialInstance, bo
       return false;
     }
 
+    gameObjectHierarchy.addGameObject({model->getModelFileName(), 0, FileType::MODEL, firstInstance});
+
     /* center the first real model instance */
     if (mModelInstCamData.micAssimpInstances.size() == 2) {
       centerInstance(firstInstance);
@@ -3127,6 +3228,10 @@ void VkRenderer::deleteModel(std::string modelFileName, bool withUndo) {
   std::vector<std::shared_ptr<AssimpInstance>> deletedInstances;
   const auto belongsToModel = [&model](const auto& instance) { return instance && instance->getModel() == model; };
   std::copy_if(instances.begin(), instances.end(), std::back_inserter(deletedInstances), belongsToModel);
+  for (const auto& instance : deletedInstances) {
+    inspectorWindow.cancelScriptAttachment(instance->id);
+    mScriptRuntime.Remove(instance.get());
+  }
   std::erase_if(instances, belongsToModel);
 
   auto& instancesPerModel = mModelInstCamData.micAssimpInstancesPerModel;
@@ -3168,8 +3273,10 @@ std::shared_ptr<AssimpInstance> VkRenderer::getInstanceById(int instanceId) {
   }
 }
 
-std::shared_ptr<AssimpInstance> VkRenderer::addInstance(std::shared_ptr<AssimpModel> model, bool withUndo) {
-  std::shared_ptr<AssimpInstance> newInstance = std::make_shared<AssimpInstance>(model);
+std::shared_ptr<AssimpInstance> VkRenderer::addInstance(std::shared_ptr<AssimpModel> model, bool withUndo, std::string_view sceneObjectId) {
+  if (!model) return {};
+  auto newInstance = std::make_shared<AssimpInstance>(model);
+  if (!newInstance->initializeSceneObjectId(sceneObjectId.empty() ? scene_object_ids::New() : std::string(sceneObjectId))) return {};
   mModelInstCamData.micAssimpInstances.emplace_back(newInstance);
   mModelInstCamData.micAssimpInstancesPerModel[model->getModelFileName()].emplace_back(newInstance);
 
@@ -3206,10 +3313,11 @@ void VkRenderer::addInstances(std::shared_ptr<AssimpModel> model, int numInstanc
     int xPos = std::rand() % 250 - 125;
     int zPos = std::rand() % 250 - 125;
     int rotation = std::rand() % 360 - 180;
-    int clipNr = std::rand() % animClipNum;
+    int clipNr = animClipNum > 0 ? static_cast<int>(std::rand() % animClipNum) : 0;
     float animSpeed = (std::rand() % 50 + 75) / 100.0f;
 
     std::shared_ptr<AssimpInstance> newInstance = std::make_shared<AssimpInstance>(model, glm::vec3(xPos, 0.0f, zPos), glm::vec3(0.0f, rotation, 0.0f));
+    newInstance->initializeSceneObjectId(scene_object_ids::New());
     if (animClipNum > 0) {
       InstanceSettings instSettings = newInstance->getInstanceSettings();
       instSettings.isFirstAnimClipNr = clipNr;
@@ -3234,6 +3342,10 @@ void VkRenderer::addInstances(std::shared_ptr<AssimpModel> model, int numInstanc
 }
 
 void VkRenderer::deleteInstance(std::shared_ptr<AssimpInstance> instance, bool withUndo) {
+  if (withUndo) finishEditorPoseEdit();
+  inspectorWindow.cancelScriptAttachment(instance->id);
+  mScriptRuntime.Remove(instance.get());
+  gameObjectHierarchy.retainRemovedInstance(instance);
   std::shared_ptr<AssimpModel> currentModel = instance->getModel();
   std::string currentModelName = currentModel->getModelFileName();
 
@@ -3269,8 +3381,11 @@ void VkRenderer::deleteInstance(std::shared_ptr<AssimpInstance> instance, bool w
 void VkRenderer::cloneInstance(std::shared_ptr<AssimpInstance> instance) {
   std::shared_ptr<AssimpModel> currentModel = instance->getModel();
   std::shared_ptr<AssimpInstance> newInstance = std::make_shared<AssimpInstance>(currentModel);
+  newInstance->initializeSceneObjectId(scene_object_ids::New());
   InstanceSettings newInstanceSettings = instance->getInstanceSettings();
 
+  newInstanceSettings.isSceneParentId.clear();
+  if (newInstanceSettings.isPrefabLink && newInstanceSettings.isPrefabLink->IsTree()) newInstanceSettings.isPrefabLink.reset();
   /* slight offset to see new instance */
   newInstanceSettings.isWorldPosition += glm::vec3(1.0f, 0.0f, -1.0f);
   newInstance->setInstanceSettings(newInstanceSettings);
@@ -3305,7 +3420,10 @@ void VkRenderer::cloneInstances(std::shared_ptr<AssimpInstance> instance, int nu
     int rotation = std::rand() % 360 - 180;
 
     std::shared_ptr<AssimpInstance> newInstance = std::make_shared<AssimpInstance>(model);
+    newInstance->initializeSceneObjectId(scene_object_ids::New());
     InstanceSettings instSettings = instance->getInstanceSettings();
+    instSettings.isSceneParentId.clear();
+    if (instSettings.isPrefabLink && instSettings.isPrefabLink->IsTree()) instSettings.isPrefabLink.reset();
     instSettings.isWorldPosition = glm::vec3(xPos, instSettings.isWorldPosition.y, zPos);
     instSettings.isWorldRotation = glm::vec3(0.0f, rotation, 0.0f);
 
@@ -3443,6 +3561,7 @@ void VkRenderer::updateInstanceSettings(std::shared_ptr<AssimpInstance> instance
 
   switch (nodeType) {
     case graphNodeType::instanceMovement:
+      if (instance->scriptParented || instance->scriptKinematicPose || instance->scriptNavigationOwned) break;
       switch (updateType) {
         case instanceUpdateType::moveDirection:
           dir = std::get<moveDirection>(data);
@@ -3456,6 +3575,7 @@ void VkRenderer::updateInstanceSettings(std::shared_ptr<AssimpInstance> instance
           instance->setForwardSpeed(std::get<float>(data));
           break;
         case instanceUpdateType::rotation:
+          if (instance->scriptPhysicsRotation) break;
           /* true if relative rotation */
           if (extraSetting) {
             instance->rotateInstance(std::get<float>(data));
@@ -3502,6 +3622,7 @@ void VkRenderer::updateInstanceSettings(std::shared_ptr<AssimpInstance> instance
       }
       break;
     case graphNodeType::randomNavigation:
+      if (instance->scriptParented || instance->scriptKinematicPose || instance->scriptNavigationOwned || instance->scriptPhysicsRotation) break;
       {
         std::vector<int> allNavTargets = getNavTargets();
 
@@ -3523,7 +3644,7 @@ void VkRenderer::addBehaviorEvent(std::shared_ptr<AssimpInstance> instance, node
   InstanceSettings instSettings = instance->getInstanceSettings();
   /* add event only if instance has a node tree template to react */
   if (!instSettings.isNodeTreeName.empty()) {
-    mBehaviorManager->addEvent(instance, event);
+    activeBehaviors().addEvent(instance, event);
   }
 }
 
@@ -3571,6 +3692,7 @@ bool VkRenderer::addLevel(std::string levelFileName, bool updateVertexData) {
 
   std::shared_ptr<AssimpLevel> level = std::make_shared<AssimpLevel>();
   if (!level->loadLevel(mRenderData, levelFileName)) {
+    level->cleanup(mRenderData);
     Logger::log(1, "%s error: could not load level file '%s'\n", __FUNCTION__, levelFileName.c_str());
     return false;
   }
@@ -3676,6 +3798,7 @@ void VkRenderer::generateLevelAABB() {
 
 void VkRenderer::generateLevelPhysicsAndNavigation() {
   mTriangleOctree->clear();
+  std::vector<navigation::GroundNavigation::Face> scriptFaces;
   mAudioFaceMaterials.clear();
 #ifdef GAMEENGINE_PHYSX
   std::vector<glm::vec3> physicsVertices;
@@ -3694,9 +3817,9 @@ void VkRenderer::generateLevelPhysicsAndNavigation() {
 
     for (std::size_t meshIndex = 0; meshIndex < levelMeshes.size(); ++meshIndex) {
       const auto& mesh = levelMeshes[meshIndex];
+      const bool mirrored = glm::determinant(glm::mat3(transformMat)) < 0.0f;
 #ifdef GAMEENGINE_PHYSX
       const auto firstVertex = static_cast<std::uint32_t>(physicsVertices.size());
-      const bool mirrored = glm::determinant(glm::mat3(transformMat)) < 0.0f;
       for (const auto& vertex : mesh.vertices) {
         physicsVertices.emplace_back(transformMat * glm::vec4(glm::vec3(vertex.position), 1.0f));
       }
@@ -3737,6 +3860,12 @@ void VkRenderer::generateLevelPhysicsAndNavigation() {
 
         tri.index = index++;
         mTriangleOctree->add(tri);
+        // One sentinel face beyond capacity makes oversized inputs fail as a whole.
+        if (scriptFaces.size() <= navigation::GroundNavigation::MaxFaces) {
+          auto points = tri.points;
+          if (mirrored) std::swap(points[1], points[2]);
+          scriptFaces.push_back(points);
+        }
       }
     }
   }
@@ -3744,6 +3873,15 @@ void VkRenderer::generateLevelPhysicsAndNavigation() {
 #ifdef GAMEENGINE_PHYSX
   mPhysX.setLevelGeometry(std::move(physicsVertices), std::move(physicsIndices));
 #endif
+  if (scriptFaces.empty()) mScriptNavigation.reset();
+  else {
+    auto graph = std::make_shared<navigation::GroundNavigation>();
+    if (graph->Rebuild(scriptFaces, mRenderData.rdMaxLevelGroundSlopeAngle)) mScriptNavigation = std::move(graph);
+    else {
+      mScriptNavigation.reset();
+      Logger::log(1, "Script navigation: level geometry exceeds the face limit or has invalid slope settings\n");
+    }
+  }
 
   mLevelOctreeMesh->vertices.clear();
 
@@ -3884,16 +4022,12 @@ void VkRenderer::updateLevelTriangleCount() {
 
 void VkRenderer::assignInstanceIndices() {
   for (size_t i = 0; i < mModelInstCamData.micAssimpInstances.size(); ++i) {
-    InstanceSettings instSettings = mModelInstCamData.micAssimpInstances.at(i)->getInstanceSettings();
-    instSettings.isInstanceIndexPosition = i;
-    mModelInstCamData.micAssimpInstances.at(i)->setInstanceSettings(instSettings);
+    mModelInstCamData.micAssimpInstances.at(i)->setInstanceIndexPosition(static_cast<int>(i));
   }
 
   for (const auto& modelType : mModelInstCamData.micAssimpInstancesPerModel) {
     for (size_t i = 0; i < modelType.second.size(); ++i) {
-      InstanceSettings instSettings = modelType.second.at(i)->getInstanceSettings();
-      instSettings.isInstancePerModelIndexPosition = i;
-      modelType.second.at(i)->setInstanceSettings(instSettings);
+      modelType.second.at(i)->setInstancePerModelIndexPosition(static_cast<int>(i));
     }
   }
 
@@ -3952,6 +4086,7 @@ bool VkRenderer::checkCameraNameUsed(std::string cameraName) {
 }
 
 void VkRenderer::setSize(unsigned int width, unsigned int height) {
+  cancelGameUIPointer(); // Hit testing must wait for a frame at the new framebuffer size.
   /* handle minimize */
   if (width == 0 || height == 0) {
     return;
@@ -3986,10 +4121,165 @@ void VkRenderer::setModeInWindowTitle() {
   mWindowTitleDirtySign);
 }
 
-void VkRenderer::setAppMode(appMode newMode) {
-  if (mRenderData.rdApplicationMode != newMode) {
+VkRenderer::~VkRenderer() {
+  // The host callbacks reference renderer members. Run the callbacks before member teardown.
+  mScriptRuntime.Stop();
+}
+
+bool VkRenderer::scriptActionsEnabled() const {
+  if (mRenderData.rdApplicationMode != appMode::play || rebindContext.awaitingKey ||
+      mRenderData.rdShowControlsHelpRequest || !glfwGetWindowAttrib(mRenderData.rdWindow, GLFW_FOCUSED) ||
+      glfwGetWindowAttrib(mRenderData.rdWindow, GLFW_ICONIFIED)) return false;
+  if (mStandaloneGame || !ImGui::GetCurrentContext()) return true;
+  const auto& io = ImGui::GetIO();
+  return !io.WantCaptureKeyboard && !io.WantTextInput && !io.WantCaptureMouse;
+}
+
+bool VkRenderer::isScriptActionKey(int key) const {
+  const auto& engine = gControls.getKeyBindings();
+  return scripting::IsInputKeyCode(key) && key != engine.appModeEdit && key != engine.appModePlay &&
+      key != engine.appModeView && key != engine.applicationMode && key != engine.toggleFullscreen &&
+      key != engine.showControlsHelpRequest && key != engine.prevSelectedCamera && key != engine.nextSelectedCamera;
+}
+
+void VkRenderer::handleWindowFocus(bool focused) {
+  if (focused) return;
+  cancelGameUIPointer();
+  mGameUICapturedButtons = 0;
+  mGameUICapturedKeys.reset();
+  mGameUIPads = {};
+  mInputActions.Reset();
+  mActionChanges.clear();
+  mActionScroll = glm::vec2(0);
+  mScriptInput = {};
+  mHaveScriptMouse = false;
+}
+
+void VkRenderer::recordActionChange(scripting::InputDevice device, int code, int action) {
+  if (!scriptActionsEnabled() || (action != GLFW_PRESS && action != GLFW_RELEASE)) return;
+  if (mActionChanges.size() >= 256) { // Rebaseline rather than fabricate edges from a partial sequence.
+    mActionChanges.clear();
+    mInputActions.Reset();
+  }
+  mActionChanges.push_back({device, code, action == GLFW_PRESS});
+}
+
+void VkRenderer::sampleScriptInput() {
+  auto* window = mRenderData.rdWindow;
+  const bool focused = glfwGetWindowAttrib(window, GLFW_FOCUSED) && !glfwGetWindowAttrib(window, GLFW_ICONIFIED);
+  if (!focused) {
+    mScriptInput = {};
+    mScriptInput.focused = false;
+    mHaveScriptMouse = false;
+  } else {
+    mScriptInput.focused = true;
+    double x, y;
+    glfwGetCursorPos(window, &x, &y);
+    const glm::vec2 mouse(static_cast<float>(x), static_cast<float>(y));
+    mScriptInput.mouseDelta = mHaveScriptMouse && !mGameUICursor ? mouse - mPreviousScriptMouse : glm::vec2(0);
+    mScriptInput.mousePosition = mPreviousScriptMouse = mouse;
+    mHaveScriptMouse = true;
+  }
+  scripting::InputDevices devices;
+  const bool actionsEnabled = scriptActionsEnabled();
+  if (focused) {
+    for (int key = GLFW_KEY_SPACE; key <= GLFW_KEY_LAST; ++key) {
+      if (!scripting::IsInputKeyCode(key)) continue;
+      if (!gameUIOwnsKey(key) && glfwGetKey(window, key) == GLFW_PRESS) {
+        mScriptInput.down.insert(key);
+        if (actionsEnabled && isScriptActionKey(key)) devices.keys.set(key);
+      } else mScriptInput.down.erase(key);
+    }
+  }
+  if (actionsEnabled) {
+    for (int i = 0; i < scripting::MaxMouseButtons; ++i)
+      devices.mouse[i] = !(mGameUICapturedButtons & (1u << i)) && glfwGetMouseButton(window, i) == GLFW_PRESS;
+    for (int i = 0; i < scripting::MaxGamepads; ++i) {
+      GLFWgamepadstate state{};
+      if (!glfwGetGamepadState(GLFW_JOYSTICK_1 + i, &state)) continue;
+      auto& pad = devices.pads[i];
+      pad.connected = true;
+      for (int b = 0; b < scripting::MaxGamepadButtons; ++b) pad.buttons[b] = state.buttons[b] == GLFW_PRESS;
+      for (int a = 0; a < scripting::MaxGamepadAxes; ++a) {
+        const float value = state.axes[a];
+        pad.axes[a] = a >= GLFW_GAMEPAD_AXIS_LEFT_TRIGGER ? (value + 1.0f) * 0.5f : value;
+      }
+    }
+  }
+  if (mRenderData.rdApplicationMode == appMode::play) routeGameUIGamepads(devices);
+  mInputActions.Evaluate(devices, mActionChanges, actionsEnabled, mScriptInput);
+  mScriptInput.mouseScrollDelta = actionsEnabled && !mScriptInput.resetActionEdges ? mActionScroll : glm::vec2(0);
+  mActionChanges.clear();
+  mActionScroll = glm::vec2(0);
+}
+
+std::shared_ptr<Camera> VkRenderer::activeRenderCamera() const {
+  if (mRenderData.rdApplicationMode == appMode::play) return mPlayCameras.Active();
+  const auto& cameras = mModelInstCamData.micCameras;
+  const auto index = mModelInstCamData.micSelectedCamera;
+  return index >= 0 && static_cast<std::size_t>(index) < cameras.size() ? cameras[index] : nullptr;
+}
+
+void VkRenderer::setAppMode(appMode newMode, bool scriptsReady) {
+  const auto oldMode = mRenderData.rdApplicationMode;
+  if (oldMode == appMode::edit && newMode != oldMode) finishEditorPoseEdit();
+  if (newMode != appMode::play) mPlayAfterScriptBuild = false;
+  if (!scriptsReady && newMode == appMode::play && oldMode != appMode::play && !mProjectScripts.Name().empty()) {
+    mPlayAfterScriptBuild = mProjectScripts.IsCompiling() || mProjectScripts.PreparePlay();
+    return;
+  }
+  std::optional<scripting::PreparedScriptScene> entry;
+  if (newMode == appMode::play && oldMode != appMode::play) {
+    mPhysX.clear(true); // A previous View-mode simulation is not part of the authored scene.
+    mPlayEntrySelection = mModelInstCamData.micSelectedInstance;
+    mPlayEntryLighting = {mRenderData.rdTimeOfDay, mRenderData.rdLightSourceAngleEastWest,
+        mRenderData.rdLightSourceAngleNorthSouth, mRenderData.rdLightSourceIntensity, mRenderData.rdLightSourceColor};
+    try {
+      captureScriptScenes();
+      entry = prepareScriptScene(scripting::ScriptEntryScene);
+    } catch (const std::exception& e) {
+      Logger::log(1, "Scene: preparing Play entry: %s\n", e.what());
+    }
+    if (!entry) {
+      retireImportedPlayLevels();
+      mScriptScenes.clear();
+      Logger::log(1, "Scene: could not initialize Play entry; leaving editor scene active\n");
+      return;
+    }
+  }
+  if (oldMode != newMode) {
     mMouseLock = false;
     mMouseMove = false;
+    if (oldMode == appMode::play) {
+      mScriptRuntime.Stop(false);
+      mPlayGameUI.clear();
+      cancelGameUIPointer();
+      mGameUICursor = false;
+      mGameUICapturedButtons = 0;
+      mGameUICapturedKeys.reset();
+      mGameUIPads = {};
+      mPlayCameras.Stop();
+      updateControlledInstance(nullptr);
+      mRuntimeFollowCamera.reset();
+      mPhysX.clear(true);
+      mPhysX.setLayerCollisions({});
+      if (auto* audio = mModelInstCamData.micAudioManager) audio->clearScene();
+      mPlayBehaviors.reset();
+      mScriptHiddenInstances.clear();
+      restorePlayLevels();
+      mScriptScenes.clear();
+      retireImportedPlayLevels();
+      mModelInstCamData.micAssimpInstances = std::move(mPlayEntryInstances);
+      mModelInstCamData.micAssimpInstancesPerModel = std::move(mPlayEntryPerModel);
+      mModelInstCamData.micSelectedInstance = mPlayEntrySelection;
+      mRenderData.rdTimeOfDay = mPlayEntryLighting.timeStamp;
+      mRenderData.rdLightSourceAngleEastWest = mPlayEntryLighting.lightAngleEW;
+      mRenderData.rdLightSourceAngleNorthSouth = mPlayEntryLighting.lightAngleNS;
+      mRenderData.rdLightSourceIntensity = mPlayEntryLighting.lightIntensity;
+      mRenderData.rdLightSourceColor = mPlayEntryLighting.lightColor;
+      assignInstanceIndices(); updateTriangleCount();
+      resetCollisionData();
+    }
   }
   if (newMode == appMode::edit) {
     updateControlledInstance(nullptr);
@@ -3997,6 +4287,26 @@ void VkRenderer::setAppMode(appMode newMode) {
   }
   mRenderData.rdApplicationMode = newMode;
   userInterface.mHideEditor = newMode == appMode::play;
+  if (entry) {
+    mFirstPlayFrame = true;
+    mMousePick = false;
+    // Stop any View-mode movement before moving the original editor instances out of the renderer.
+    updateControlledInstance(nullptr);
+    mPlayEntryInstances = std::move(mModelInstCamData.micAssimpInstances);
+    mPlayEntryPerModel = std::move(mModelInstCamData.micAssimpInstancesPerModel);
+    mPhysX.setLayerCollisions(mProjectScripts.Catalog().collisions);
+    if (auto* audio = mModelInstCamData.micAudioManager) audio->beginPlay(mProjectScripts.Directory());
+    entry->publish(); // Render only Play-owned instances; editor instances are not mutated by scripts.
+    mScriptInput = {};
+    mHaveScriptMouse = false;
+    mInputActions.Start(mProjectScripts.Inputs());
+    mActionChanges.clear();
+    mActionScroll = glm::vec2(0);
+    checkMouseEnable(); // Set cursor mode before establishing the input baseline.
+    sampleScriptInput();
+    mScriptRuntime.Start(mProjectScripts.Registry(), std::move(entry->bindings), mProjectScripts.Name(),
+                         mProjectScripts.ModuleLease(), makeScriptWorld(), mScriptInput, true);
+  }
   setModeInWindowTitle();
   checkMouseEnable();
 }
@@ -4022,7 +4332,7 @@ void VkRenderer::toggleFullscreen() {
 }
 
 void VkRenderer::checkMouseEnable() {
-  if (mMouseLock || mMouseMove || mRenderData.rdApplicationMode == appMode::play) {
+  if (!mGameUICursor && (mMouseLock || mMouseMove || mRenderData.rdApplicationMode == appMode::play)) {
     glfwSetInputMode(mRenderData.rdWindow, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
     /* enable raw mode if possible */
     if (glfwRawMouseMotionSupported()) {
@@ -4037,6 +4347,11 @@ void VkRenderer::checkMouseEnable() {
 }
 
 void VkRenderer::handleKeyEvents(int key, int scancode, int action, int mods) {
+  if (!rebindContext.awaitingKey && gameUIKey(key, action, mods)) return;
+  if (mRenderData.rdApplicationMode == appMode::play && key != GLFW_KEY_UNKNOWN) {
+    if (action == GLFW_PRESS) { mScriptInput.down.insert(key); mScriptInput.pressed.insert(key); }
+    if (action == GLFW_RELEASE) { mScriptInput.down.erase(key); mScriptInput.released.insert(key); }
+  }
     /* TEST */
     if (rebindContext.awaitingKey && action == GLFW_PRESS) {
         if (rebindContext.targetKey != nullptr) {
@@ -4049,6 +4364,8 @@ void VkRenderer::handleKeyEvents(int key, int scancode, int action, int mods) {
     }
     //----------------------------------------------------
 
+  if (isScriptActionKey(key)) recordActionChange(scripting::InputDevice::Key, key, action);
+
     /* forward to ImGui only when in edit mode */
   if (mRenderData.rdApplicationMode != appMode::play) {
     const ImGuiIO& io = ImGui::GetIO();
@@ -4057,25 +4374,18 @@ void VkRenderer::handleKeyEvents(int key, int scancode, int action, int mods) {
     }
   }
 
-  /* toggle between edit and view mode by pressing F10 */
-  if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().applicationMode) == GLFW_PRESS) {
-    if (glfwGetKey(mRenderData.rdWindow, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ||
-        glfwGetKey(mRenderData.rdWindow, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS) {
-      setAppMode(--mRenderData.rdApplicationMode);
-      } else {
-      setAppMode(++mRenderData.rdApplicationMode);
+  // React to the mode key itself, not unrelated events while it is held down.
+  if (action == GLFW_PRESS) {
+    const auto& bindings = gControls.getKeyBindings();
+    if (mStandaloneGame && key == bindings.appModeEdit) { doExitApplication(); return; }
+    if (mStandaloneGame && (key == bindings.appModePlay || key == bindings.appModeView || key == bindings.applicationMode)) return;
+    if (key == bindings.appModeEdit) setAppMode(appMode::edit);
+    else if (key == bindings.appModePlay) setAppMode(appMode::play);
+    else if (key == bindings.appModeView) setAppMode(appMode::view);
+    else if (key == bindings.applicationMode) {
+      const auto mode = mRenderData.rdApplicationMode;
+      setAppMode((mods & GLFW_MOD_SHIFT) ? --mode : ++mode);
     }
-  }
-
-  /* use ESC to return to edit mode */
-  if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().appModeEdit) == GLFW_PRESS) {
-    setAppMode(appMode::edit);
-  }
-  if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().appModePlay) == GLFW_PRESS) {
-      setAppMode(appMode::play);
-  }
-  if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().appModeView) == GLFW_PRESS) {
-      setAppMode(appMode::view);
   }
 
   /* toggle between full-screen and window mode by pressing F11 */
@@ -4139,8 +4449,9 @@ void VkRenderer::handleKeyEvents(int key, int scancode, int action, int mods) {
     }
   }
 
-  /* exit via CTRL+Q, allow in edit and view mode */
-  if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().exitApplication) == GLFW_PRESS &&
+  /* Editor exit shortcut; do not intercept a gameplay action in Play. */
+  if (mRenderData.rdApplicationMode != appMode::play &&
+    glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().exitApplication) == GLFW_PRESS &&
     (glfwGetKey(mRenderData.rdWindow, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS ||
     glfwGetKey(mRenderData.rdWindow, GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS)) {
     requestExitApplication();
@@ -4164,21 +4475,22 @@ void VkRenderer::handleKeyEvents(int key, int scancode, int action, int mods) {
   }
 
   /* switch cameras forward and backwards with square brackets, active in edit AND view mode */
-  if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().prevSelectedCamera) == GLFW_PRESS) {
-    if (mModelInstCamData.micSelectedCamera > 0) {
-      mModelInstCamData.micSelectedCamera--;
-    }
+  if (action == GLFW_PRESS && key == gControls.getKeyBindings().prevSelectedCamera) {
+    if (mRenderData.rdApplicationMode == appMode::play) mPlayCameras.Cycle(-1);
+    else if (mModelInstCamData.micSelectedCamera > 0) --mModelInstCamData.micSelectedCamera;
   }
-  if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().nextSelectedCamera) == GLFW_PRESS) {
-    if (mModelInstCamData.micSelectedCamera < mModelInstCamData.micCameras.size() - 1) {
-      mModelInstCamData.micSelectedCamera++;
-    }
+  if (action == GLFW_PRESS && key == gControls.getKeyBindings().nextSelectedCamera) {
+    if (mRenderData.rdApplicationMode == appMode::play) mPlayCameras.Cycle(1);
+    else if (mModelInstCamData.micSelectedCamera < static_cast<int>(mModelInstCamData.micCameras.size()) - 1) ++mModelInstCamData.micSelectedCamera;
   }
 
   checkMouseEnable();
 }
 
 void VkRenderer::handleMouseButtonEvents(int button, int action, int mods) {
+  if (gameUIMouseButton(button, action)) return;
+  if (button >= 0 && button < scripting::MaxMouseButtons)
+    recordActionChange(scripting::InputDevice::MouseButton, button, action);
   const auto mode = mRenderData.rdApplicationMode;
   if (mode == appMode::view) {
     // ImGui's GLFW backend already receives View mouse events.
@@ -4193,6 +4505,11 @@ void VkRenderer::handleMouseButtonEvents(int button, int action, int mods) {
     if (button >= 0 && button < ImGuiMouseButton_COUNT) {
       io.AddMouseButtonEvent(button, action == GLFW_PRESS);
     }
+    if (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_RELEASE && mMouseMove) {
+      finishEditorPoseEdit(); // Release may occur over ImGui.
+      checkMouseEnable();
+      return;
+    }
     if (io.WantCaptureMouse || io.WantTextInput) return;
   }
 
@@ -4206,7 +4523,10 @@ void VkRenderer::handleMouseButtonEvents(int button, int action, int mods) {
   /* move instance around with middle button pressed */
   if (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_PRESS
     && mRenderData.rdApplicationMode == appMode::edit) {
-    mMouseMove = true;
+    finishEditorPoseEdit();
+    auto& history = mModelInstCamData.micSettingsContainer;
+    mMouseMove = history && history->beginPoseEdit(PoseEditSource::Viewport, resolveMovementInstance(),
+        mModelInstCamData.micAssimpInstances);
     if  (glfwGetKey(mRenderData.rdWindow, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS) {
       mMouseMoveVerticalShiftKey = GLFW_KEY_LEFT_SHIFT;
       mMouseMoveVertical = true;
@@ -4216,27 +4536,13 @@ void VkRenderer::handleMouseButtonEvents(int button, int action, int mods) {
       mMouseMoveVertical = true;
     }
 
-    if (mModelInstCamData.micSelectedInstance > 0) {
-      mSavedInstanceSettings = mModelInstCamData.micAssimpInstances.at(mModelInstCamData.micSelectedInstance)->getInstanceSettings();
-    }
   }
-
-  if (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_RELEASE
-    && mRenderData.rdApplicationMode == appMode::edit) {
-    mMouseMove = false;
-    if (mModelInstCamData.micSelectedInstance > 0) {
-      std::shared_ptr<AssimpInstance> instance = mModelInstCamData.micAssimpInstances.at(mModelInstCamData.micSelectedInstance);
-      InstanceSettings settings = instance->getInstanceSettings();
-      mModelInstCamData.micSettingsContainer->applyEditInstanceSettings(instance, settings, mSavedInstanceSettings);
-      setConfigDirtyFlag(true);
-    }
-  }
-
-  std::shared_ptr<Camera> camera = mModelInstCamData.micCameras.at(mModelInstCamData.micSelectedCamera);
-  CameraSettings camSettings = camera->getCameraSettings();
 
   // Keep the cursor available for the View UI; hold RMB to look around.
-  if (mRenderData.rdApplicationMode != appMode::play) {
+  if (mode != appMode::play) {
+    const auto camera = activeRenderCamera();
+    if (!camera) return;
+    const auto camSettings = camera->getCameraSettings();
     /* move camera view while right button is hold   */
     if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS) {
       mMouseLock = true;
@@ -4261,9 +4567,10 @@ void VkRenderer::handleMousePositionEvents(double xPos, double yPos) {
     const int mouseMoveRelX = mouseX - mMouseXPos;
     const int mouseMoveRelY = mouseY - mMouseYPos;
 
-    // Auch bei einem sp�teren return die Mausposition aktualisieren.
+    // Auch bei einem spÃƒÂ¯Ã‚Â¿Ã‚Â½teren return die Mausposition aktualisieren.
     mMouseXPos = mouseX;
     mMouseYPos = mouseY;
+    if (mGameUICursor) return;
 
     // Mausereignisse im Edit-Modus an ImGui weitergeben.
     if (mRenderData.rdApplicationMode == appMode::edit) {
@@ -4279,20 +4586,13 @@ void VkRenderer::handleMousePositionEvents(double xPos, double yPos) {
         }
     }
 
-    if (mRenderData.rdApplicationMode == appMode::view && !mMouseLock) {
+    if ((mRenderData.rdApplicationMode == appMode::view && !mMouseLock) ||
+        (mRenderData.rdApplicationMode == appMode::play && mScriptRuntime.IsPaused())) {
         return;
     }
 
     // Resolve the camera after filtering out mouse movement over the View UI.
-    const int cameraIndex = mModelInstCamData.micSelectedCamera;
-    const auto& cameras = mModelInstCamData.micCameras;
-
-    if (cameraIndex < 0 ||
-        static_cast<std::size_t>(cameraIndex) >= cameras.size()) {
-        return;
-    }
-
-    auto cam = cameras.at(cameraIndex);
+    auto cam = activeRenderCamera();
 
     if (!cam) {
         return;
@@ -4334,16 +4634,18 @@ void VkRenderer::handleMousePositionEvents(double xPos, double yPos) {
     }
 
     cam->setCameraSettings(camSettings);
+    if (mRenderData.rdApplicationMode == appMode::play && rotateCamera) cam->refreshViewDirection();
 
-    // Ausgew�hlte Instanz pr�fen, nachdem die Kamera aktualisiert wurde.
-    const auto currentInstance = resolveMovementInstance();
+    // AusgewÃƒÂ¯Ã‚Â¿Ã‚Â½hlte Instanz prÃƒÂ¯Ã‚Â¿Ã‚Â½fen, nachdem die Kamera aktualisiert wurde.
+    const auto currentInstance = mMouseMove ? mModelInstCamData.micSettingsContainer->poseEditRoot(PoseEditSource::Viewport)
+        : resolveMovementInstance();
     if (!currentInstance) {
         return;
     }
 
-    // Instanzrotation au�erhalb des Edit-Modus.
+    // Instanzrotation auÃƒÂ¯Ã‚Â¿Ã‚Â½erhalb des Edit-Modus.
     if (mRenderData.rdApplicationMode != appMode::edit &&
-        !isThirdPersonCamera) {
+        !isThirdPersonCamera && !currentInstance->scriptParented && !currentInstance->scriptKinematicPose && !currentInstance->scriptNavigationOwned && !currentInstance->scriptPhysicsRotation) {
         const float mouseXScaled = mouseMoveRelX / 10.0f;
         currentInstance->rotateInstance(mouseXScaled);
     }
@@ -4378,12 +4680,11 @@ void VkRenderer::handleMousePositionEvents(double xPos, double yPos) {
         switch (mRenderData.rdInstanceEditMode) {
         case instanceEditMode::move:
             instancePos.y -= mouseYScaled * modelDistance;
-            currentInstance->setWorldPosition(instancePos);
             break;
 
         case instanceEditMode::rotate:
             instanceRot.y -= mouseXScaled * 5.0f;
-            currentInstance->rotateInstance(instanceRot);
+            for (int i = 0; i < 3; ++i) instanceRot[i] = std::remainder(instanceRot[i], 360.0f);
             break;
 
         case instanceEditMode::scale:
@@ -4402,7 +4703,6 @@ void VkRenderer::handleMousePositionEvents(double xPos, double yPos) {
                 mouseXScaled * modelDistance * sinAzimuth +
                 mouseYScaled * modelDistance * cosAzimuth;
 
-            currentInstance->setWorldPosition(instancePos);
             break;
 
         case instanceEditMode::rotate:
@@ -4414,19 +4714,22 @@ void VkRenderer::handleMousePositionEvents(double xPos, double yPos) {
                 (mouseXScaled * sinAzimuth +
                     mouseYScaled * cosAzimuth) * 5.0f;
 
-            currentInstance->rotateInstance(instanceRot);
+            for (int i = 0; i < 3; ++i) instanceRot[i] = std::remainder(instanceRot[i], 360.0f);
             break;
 
         case instanceEditMode::scale:
             instanceScale -= mouseYScaled / 2.0f;
             instanceScale = std::max(0.001f, instanceScale);
-            currentInstance->setScale(instanceScale);
             break;
         }
     }
+    mModelInstCamData.micSettingsContainer->previewPoseEdit(PoseEditSource::Viewport, *currentInstance,
+        {instancePos, instanceRot, instanceScale});
 }
 
 void VkRenderer::handleMouseWheelEvents(double xOffset, double yOffset) {
+  if (gameUIBlocksScroll(xOffset, yOffset)) return;
+  if (scriptActionsEnabled()) mActionScroll += glm::vec2(xOffset, yOffset);
   /* forward to ImGui only when in edit mode */
   if (mRenderData.rdApplicationMode == appMode::edit) {
     ImGuiIO& io = ImGui::GetIO();
@@ -4494,6 +4797,9 @@ void VkRenderer::updateControlledInstance(const std::shared_ptr<AssimpInstance>&
 }
 
 void VkRenderer::handleMovementKeys(float deltaTime) {
+  const auto gameplayKey = [this](int key) {
+    return gameUIOwnsKey(key) ? GLFW_RELEASE : glfwGetKey(mRenderData.rdWindow, key);
+  };
   mRenderData.rdMoveForward = 0;
   mRenderData.rdMoveRight = 0;
   mRenderData.rdMoveUp = 0;
@@ -4514,15 +4820,7 @@ void VkRenderer::handleMovementKeys(float deltaTime) {
     return;
   }
 
-  const int cameraIndex = mModelInstCamData.micSelectedCamera;
-  const auto& cameras = mModelInstCamData.micCameras;
-
-  if (cameraIndex < 0 ||
-      static_cast<std::size_t>(cameraIndex) >= cameras.size()) {
-      return;
-  }
-
-  auto cam = cameras.at(cameraIndex);
+  auto cam = activeRenderCamera();
 
   if (!cam) {
       return;
@@ -4534,30 +4832,30 @@ void VkRenderer::handleMovementKeys(float deltaTime) {
   CameraSettings camSettings = cam->getCameraSettings();
   if (mRenderData.rdApplicationMode == appMode::edit ||
       (mRenderData.rdApplicationMode == appMode::view && camSettings.csCamType == cameraType::free && !currentInstance)) {
-    if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().forward) == GLFW_PRESS) {
+    if (gameplayKey(gControls.getKeyBindings().forward) == GLFW_PRESS) {
       mRenderData.rdMoveForward += 4;
     }
-    if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().backward) == GLFW_PRESS) {
+    if (gameplayKey(gControls.getKeyBindings().backward) == GLFW_PRESS) {
       mRenderData.rdMoveForward -= 4;
     }
 
-    if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().left) == GLFW_PRESS) {
+    if (gameplayKey(gControls.getKeyBindings().left) == GLFW_PRESS) {
       mRenderData.rdMoveRight -= 4;
     }
-    if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().right) == GLFW_PRESS) {
+    if (gameplayKey(gControls.getKeyBindings().right) == GLFW_PRESS) {
       mRenderData.rdMoveRight += 4;
     }
 
-    if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().up) == GLFW_PRESS) {
+    if (gameplayKey(gControls.getKeyBindings().up) == GLFW_PRESS) {
       mRenderData.rdMoveUp += 4;
     }
-    if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().down) == GLFW_PRESS) {
+    if (gameplayKey(gControls.getKeyBindings().down) == GLFW_PRESS) {
       mRenderData.rdMoveUp -= 4;
     }
 
     /* speed up movement with shift */
-    if ((glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().speedUpMovement_1) == GLFW_PRESS) ||
-        (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().speedUpMovement_2) == GLFW_PRESS)) {
+    if ((gameplayKey(gControls.getKeyBindings().speedUpMovement_1) == GLFW_PRESS) ||
+        (gameplayKey(gControls.getKeyBindings().speedUpMovement_2) == GLFW_PRESS)) {
       mRenderData.rdMoveForward *= 5;
       mRenderData.rdMoveRight *= 5;
       mRenderData.rdMoveUp *= 5;
@@ -4565,9 +4863,9 @@ void VkRenderer::handleMovementKeys(float deltaTime) {
   }
 
   /* instance movement */
-  if (!currentInstance) {
+  if (!currentInstance || currentInstance->scriptParented || currentInstance->scriptKinematicPose || currentInstance->scriptNavigationOwned) {
 
-      // Ohne ausgew�hlte Instanz auch Schrittger�usche stoppen.
+      // Ohne ausgewÃƒÂ¯Ã‚Â¿Ã‚Â½hlte Instanz auch SchrittgerÃƒÂ¯Ã‚Â¿Ã‚Â½usche stoppen.
       if (mModelInstCamData.micStopFootstepCallbackFunction) {
           mModelInstCamData.micStopFootstepCallbackFunction();
       }
@@ -4587,14 +4885,14 @@ void VkRenderer::handleMovementKeys(float deltaTime) {
     float rightInput = 0.0f;
 
     /* then check for movement and actions */
-    if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().left) == GLFW_PRESS) {
+    if (gameplayKey(gControls.getKeyBindings().left) == GLFW_PRESS) {
         rightInput -= 1.0f;
         state = moveState::walk;
         if (!thirdPerson) {
             dir |= moveDirection::left;
         } 
     }
-    if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().right) == GLFW_PRESS) {
+    if (gameplayKey(gControls.getKeyBindings().right) == GLFW_PRESS) {
         rightInput += 1.0f;
         state = moveState::walk;
         if (!thirdPerson) {
@@ -4602,7 +4900,7 @@ void VkRenderer::handleMovementKeys(float deltaTime) {
         }
     }
 
-    if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().forward) == GLFW_PRESS) {
+    if (gameplayKey(gControls.getKeyBindings().forward) == GLFW_PRESS) {
         forwardInput += 1.0f;
         state = moveState::walk;
         if (!thirdPerson) {
@@ -4610,7 +4908,7 @@ void VkRenderer::handleMovementKeys(float deltaTime) {
         }
     }
     
-    if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().backward) == GLFW_PRESS) {
+    if (gameplayKey(gControls.getKeyBindings().backward) == GLFW_PRESS) {
         forwardInput -= 1.0f;
         state = moveState::walk;
         if (!thirdPerson) {
@@ -4621,16 +4919,15 @@ void VkRenderer::handleMovementKeys(float deltaTime) {
     const auto& bindings = gControls.getKeyBindings();
 
     const bool sprintPressed =
-        glfwGetKey(mRenderData.rdWindow, bindings.speedUpMovement_1) == GLFW_PRESS ||
-        glfwGetKey(mRenderData.rdWindow, bindings.speedUpMovement_2) == GLFW_PRESS;
+        gameplayKey(bindings.speedUpMovement_1) == GLFW_PRESS ||
+        gameplayKey(bindings.speedUpMovement_2) == GLFW_PRESS;
 
     const bool moving = forwardInput != 0.0f || rightInput != 0.0f;
     state = moving ? (sprintPressed ? moveState::run : moveState::walk) : moveState::idle;
 
     if (thirdPerson) {
         glm::vec3 worldMoveDirection =
-            mModelInstCamData.micCameras.at(mModelInstCamData.micSelectedCamera)->mViewDirection * forwardInput +
-            mModelInstCamData.micCameras.at(mModelInstCamData.micSelectedCamera)->mRightDirection * rightInput;
+            cam->mViewDirection * forwardInput + cam->mRightDirection * rightInput;
         worldMoveDirection.y = 0.0f;
 
         const float moveLengthSquared =
@@ -4639,7 +4936,7 @@ void VkRenderer::handleMovementKeys(float deltaTime) {
         if (moveLengthSquared > 0.0001f) {
             worldMoveDirection /= std::sqrt(moveLengthSquared);
 
-            // Die Geh-/Laufanimation erh�lt eine g�ltige Bewegungsrichtung.
+            // Die Geh-/Laufanimation erhÃƒÂ¯Ã‚Â¿Ã‚Â½lt eine gÃƒÂ¯Ã‚Â¿Ã‚Â½ltige Bewegungsrichtung.
             dir |= moveDirection::forward;
 
             const float targetYaw = glm::degrees(
@@ -4655,36 +4952,36 @@ void VkRenderer::handleMovementKeys(float deltaTime) {
                 std::clamp(turnSpeed * deltaTime, 0.0f, 1.0f);
 
             rotation.y += angleDifference * turnAmount;
-            currentInstance->rotateInstance(rotation);
+            if (!currentInstance->scriptPhysicsRotation) currentInstance->rotateInstance(rotation);
         }
     }
 
     currentInstance->updateInstanceState(state, dir);
 
-    if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().moveStateRoll) == GLFW_PRESS) {
+    if (gameplayKey(gControls.getKeyBindings().moveStateRoll) == GLFW_PRESS) {
       nextState = moveState::roll;
     }
-    if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().moveStatePunch) == GLFW_PRESS) {
+    if (gameplayKey(gControls.getKeyBindings().moveStatePunch) == GLFW_PRESS) {
       nextState = moveState::punch;
     }
-    if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().moveStateKick) == GLFW_PRESS) {
+    if (gameplayKey(gControls.getKeyBindings().moveStateKick) == GLFW_PRESS) {
       nextState = moveState::kick;
     }
-    if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().moveStateWave) == GLFW_PRESS) {
+    if (gameplayKey(gControls.getKeyBindings().moveStateWave) == GLFW_PRESS) {
       nextState = moveState::wave;
     }
-    if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().moveStateInteract) == GLFW_PRESS) {
+    if (gameplayKey(gControls.getKeyBindings().moveStateInteract) == GLFW_PRESS) {
       nextState = moveState::interact;
       if (mRenderData.rdInteraction) {
         if (mRenderData.rdInteractWithInstanceId > 0) {
-          mBehaviorManager->addEvent(getInstanceById(mRenderData.rdInteractWithInstanceId), nodeEvent::interaction);
+          addBehaviorEvent(getInstanceById(mRenderData.rdInteractWithInstanceId), nodeEvent::interaction);
         }
       }
     }
-    if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().moveStatePick) == GLFW_PRESS) {
+    if (gameplayKey(gControls.getKeyBindings().moveStatePick) == GLFW_PRESS) {
       nextState = moveState::pick;
     }
-    if (glfwGetKey(mRenderData.rdWindow, gControls.getKeyBindings().moveStateJumpOrHop) == GLFW_PRESS) {
+    if (gameplayKey(gControls.getKeyBindings().moveStateJumpOrHop) == GLFW_PRESS) {
       if (state == moveState::walk || state == moveState::run) {
         nextState = moveState::jump;
       } else {
@@ -5185,6 +5482,7 @@ void VkRenderer::drawAABBs(std::vector<std::shared_ptr<AssimpInstance>> instance
 }
 
 void VkRenderer::resetLevelData() {
+  mScriptNavigation.reset();
   mRenderData.rdWorldStartPos = mRenderData.rdDefaultWorldStartPos;
   mRenderData.rdWorldSize = mRenderData.rdDefaultWorldSize;
 
@@ -5380,9 +5678,10 @@ void VkRenderer::drawPhysXColliderPreview() {
 
 const AudioSurface* VkRenderer::audioSurfaceAt(int face) const {
   if (face < 0) return nullptr;
-  const auto found = std::upper_bound(mAudioFaceMaterials.begin(), mAudioFaceMaterials.end(), static_cast<std::size_t>(face),
+  const auto& materials = mActivePlayLevels ? mActivePlayLevels->audioFaces : mAudioFaceMaterials;
+  const auto found = std::upper_bound(materials.begin(), materials.end(), static_cast<std::size_t>(face),
       [](std::size_t triangle, const AudioFaceRange& range) { return triangle < range.endFace; });
-  if (found != mAudioFaceMaterials.end()) {
+  if (found != materials.end()) {
     if (const auto level = found->level.lock()) return level->getAudioSurface(found->material);
   }
   return nullptr;
@@ -5459,23 +5758,32 @@ void VkRenderer::drawAudioPreview() {
 }
 
 bool VkRenderer::draw(float deltaTime) {
-  if (!mApplicationRunning) {
-    return false;
+  if (!mApplicationRunning) return false;
+  if (mMouseMove && (!glfwGetWindowAttrib(mRenderData.rdWindow, GLFW_FOCUSED) ||
+      glfwGetMouseButton(mRenderData.rdWindow, GLFW_MOUSE_BUTTON_MIDDLE) != GLFW_PRESS)) {
+    finishEditorPoseEdit();
+    checkMouseEnable();
+  }
+  if (mPlayAfterScriptBuild) mProjectScripts.PumpBuild(true, true);
+  mProjectScripts.Update(mRenderData.rdApplicationMode == appMode::edit);
+  inspectorWindow.pumpScriptAttachment();
+  if (mPlayAfterScriptBuild && !mProjectScripts.IsCompiling()) {
+    mPlayAfterScriptBuild = false;
+    if (mProjectScripts.State() == scripting::BuildState::BuildSuccessful) setAppMode(appMode::play, true);
+    if (mStandaloneGame && mRenderData.rdApplicationMode != appMode::play) return false;
   }
 
   /* no update on zero diff */
   if (deltaTime == 0.0f) {
     return true;
   }
+  if (mFirstPlayFrame && mRenderData.rdApplicationMode == appMode::play) {
+    // The F8 event may have compiled the project during the previous event poll.
+    deltaTime = std::min(deltaTime, 1.0f / 60.0f);
+    mFirstPlayFrame = false;
+  }
 
   userInterface.thinkingWindowPos = ImVec2(mRenderData.rdVkbSwapchain.extent.width / 2 - 125, mRenderData.rdVkbSwapchain.extent.height / 2 - 50);
-
-  if (mRenderData.rdEnableTimeOfDay) {
-    mRenderData.rdTimeOfDay += deltaTime * mRenderData.rdTimeScaleFactor;
-    if (mRenderData.rdTimeOfDay > mRenderData.rdLengthOfDay) {
-      mRenderData.rdTimeOfDay -= mRenderData.rdLengthOfDay;
-    }
-  }
 
   mRenderData.rdFrameTime = mFrameTimer.stop();
   mFrameTimer.start();
@@ -5511,6 +5819,19 @@ bool VkRenderer::draw(float deltaTime) {
     return false;
   }
 
+  if (auto request = std::exchange(mEditorPrefabRequest, {}); request && mRenderData.rdApplicationMode == appMode::edit &&
+      request->projectRevision == mProjectScripts.ProjectRevision() && request->sceneRevision == mModelInstCamData.micSceneRevision) {
+    auto& status = mModelInstCamData.micEditorPrefabStatus;
+    const bool placed = instantiateEditorPrefab(request->reference, request->position);
+    mModelInstCamData.micEditorPrefabFailed = !placed;
+    if (placed) status = "Placed " + request->reference;
+    else {
+      if (status.empty()) status = "Cannot place " + request->reference + ": check the prefab file and its model/audio assets.";
+      Logger::log(1, "Prefab: cannot instantiate '%s': %s\n", request->reference.c_str(), status.c_str());
+    }
+  }
+  flushEditorPrefabLinkEdit();
+  releaseRetiredPlayLevels();
   for (auto& skybox : mRetiredSkyboxes) Texture::cleanup(mRenderData, skybox);
   mRetiredSkyboxes.clear();
 
@@ -5529,6 +5850,23 @@ bool VkRenderer::draw(float deltaTime) {
       Logger::log(1, "%s error: failed to acquire swapchain image. Error is '%i'\n", __FUNCTION__, result);
       return false;
     }
+  }
+
+  const bool playing = mRenderData.rdApplicationMode == appMode::play;
+  const bool changedScene = playing && mScriptRuntime.FlushSceneChange();
+  const float gameplayDelta = playing ? mScriptRuntime.BeginFrame(deltaTime) : deltaTime;
+  const bool gameplayPaused = playing && mScriptRuntime.IsPaused();
+  if (mRenderData.rdEnableTimeOfDay) {
+    mRenderData.rdTimeOfDay += gameplayDelta * mRenderData.rdTimeScaleFactor;
+    if (mRenderData.rdTimeOfDay > mRenderData.rdLengthOfDay) {
+      mRenderData.rdTimeOfDay -= mRenderData.rdLengthOfDay;
+    }
+  }
+
+  // Commit queued mutations only here: fences are complete and per-instance renderer buffers are not sized yet.
+  if (playing && !changedScene && mScriptRuntime.FlushCommands()) {
+    // Refresh membership before the next ScriptContext queries; do not simulate here.
+    mPhysX.update(mModelInstCamData.micAssimpInstances, 0.0f, true, mRenderData.rdEnablePhysXGravity);
   }
 
   /* calculate the size of the lookup matrix buffer over all animated instances */
@@ -5554,8 +5892,8 @@ bool VkRenderer::draw(float deltaTime) {
   mWorldPosMatrices.resize(mModelInstCamData.micAssimpInstances.size());
   mPerInstanceAnimData.clear();
   mPerInstanceAnimData.resize(lookupBufferSize);
-  mSelectedInstance.clear();
-  mSelectedInstance.resize(mModelInstCamData.micAssimpInstances.size());
+  mInstanceAppearance.clear();
+  mInstanceAppearance.resize(mModelInstCamData.micAssimpInstances.size());
   mFaceAnimPerInstanceData.clear();
   mFaceAnimPerInstanceData.resize(mModelInstCamData.micAssimpInstances.size());
 
@@ -5571,24 +5909,12 @@ bool VkRenderer::draw(float deltaTime) {
     }
   }
 
-  std::shared_ptr<Camera> cam = mModelInstCamData.micCameras.at(mModelInstCamData.micSelectedCamera);
-  if (auto previousCamera = mRuntimeFollowCamera.lock(); previousCamera && previousCamera != cam) {
-    previousCamera->setRuntimeFollowTarget(nullptr);
-  }
+  auto cam = activeRenderCamera();
+  if (!cam) return false;
   const bool simulating = mRenderData.rdApplicationMode != appMode::edit;
   const auto controlled = simulating ? resolveMovementInstance() : nullptr;
   updateControlledInstance(controlled);
-  CameraSettings camSettings = cam->getCameraSettings();
-  if (simulating && camSettings.csCamType == cameraType::thirdPerson_editMode) {
-    camSettings.csCamType = cameraType::thirdPerson;
-    cam->setCameraSettings(camSettings);
-  }
-  const auto type = camSettings.csCamType;
-  const bool following = type == cameraType::thirdPerson || type == cameraType::firstPerson ||
-      type == cameraType::stationaryFollowing;
-  cam->setRuntimeFollowTarget(following ? controlled : nullptr);
-  mRuntimeFollowCamera = cam;
-  const auto cameraTarget = cam->getActiveFollowTarget();
+  if (!playing && simulating && cam->getCameraType() == cameraType::thirdPerson_editMode) cam->setCameraType(cameraType::thirdPerson);
 
   int firstPersonCamWorldPos = -1;
   int firstPersonCamBoneMatrixPos = -1;
@@ -5605,22 +5931,98 @@ bool VkRenderer::draw(float deltaTime) {
 
   mOctree->clear();
 
-  if (mRenderData.rdApplicationMode != appMode::edit) {
-    handleMovementKeys(deltaTime);
+  if (mRenderData.rdApplicationMode != appMode::edit && !gameplayPaused) {
+    handleMovementKeys(gameplayDelta);
     for (const auto& instance : mModelInstCamData.micAssimpInstances) {
-      if (!instance || instance->getInstanceIndexPosition() <= 0 || !instance->getModel()) continue;
+      if (!instance || instance->scriptParented || instance->scriptKinematicPose || instance->scriptNavigationOwned || instance->getInstanceIndexPosition() <= 0 || !instance->getModel()) continue;
+      const auto live = mPhysX.getScriptBodyState(*instance);
       const auto type = instance->getModel()->getPhysXSettings().simulationBodyType();
-      if (type == PhysicsBodyType::none || type == PhysicsBodyType::kinematicBody) {
-        instance->updateInstanceSpeed(deltaTime);
-        instance->updateInstancePosition(deltaTime);
+      if (live ? live->kinematic : (type == PhysicsBodyType::none || type == PhysicsBodyType::kinematicBody)) {
+        instance->updateInstanceSpeed(gameplayDelta);
+        instance->updateInstancePosition(gameplayDelta);
       }
     }
   }
+  if (mRenderData.rdApplicationMode == appMode::play) {
+    sampleScriptInput();
+    mScriptRuntime.SetInput(mScriptInput);
+    mScriptInput.pressed.clear(); mScriptInput.released.clear();
+    mScriptRuntime.TickFrame();
+  }
+
   mPhysXStepTimer.start();
-  mPhysX.update(mModelInstCamData.micAssimpInstances, deltaTime,
-                mRenderData.rdApplicationMode != appMode::edit, mRenderData.rdEnablePhysXGravity);
-  updatePhysXContacts();
+  if (!gameplayPaused) {
+    mPhysX.update(mModelInstCamData.micAssimpInstances, gameplayDelta,
+                  mRenderData.rdApplicationMode != appMode::edit, mRenderData.rdEnablePhysXGravity,
+                  [this, playing](float step) { if (playing) mScriptRuntime.StepNavigation(step); });
+    updatePhysXContacts();
+  }
+  if (playing && !gameplayPaused) {
+    std::set<std::tuple<scripting::GameObjectId, scripting::GameObjectId, bool>> contacts;
+    const auto id = [this](int index) {
+      const auto& instances = mModelInstCamData.micAssimpInstances;
+      return index > 0 && static_cast<std::size_t>(index) < instances.size() ? mScriptRuntime.FindOwner(instances[index].get()) : scripting::GameObjectId{};
+    };
+    for (const auto& [a,b] : mPhysX.getInstanceContacts()) {
+      const auto first = id(a), second = id(b);
+      const auto ids = std::minmax(first, second);
+      if (ids.first && ids.second) contacts.emplace(ids.first, ids.second, false);
+    }
+    for (const auto& [a,b] : mPhysX.getTriggerOverlaps()) if (const auto trigger = id(a)) contacts.emplace(trigger, id(b), true);
+    for (const auto& instance : mModelInstCamData.micAssimpInstances) {
+      if (instance && mPhysX.hasLevelContact(instance.get())) {
+        if (const auto self = mScriptRuntime.FindOwner(instance.get())) contacts.emplace(self, scripting::GameObjectId{}, false);
+      }
+    }
+    mScriptRuntime.DispatchContacts(contacts);
+    scripting::DispatchScriptPhysicsContacts(mPhysX, mScriptRuntime);
+    mScriptRuntime.DispatchEvents();
+    mScriptRuntime.DispatchTimers();
+  } else if (!playing) {
+    // View mode can simulate too, but must not accumulate undelivered script events.
+    mPhysX.takeScriptContacts();
+  }
+  if (playing) mScriptRuntime.DispatchUIEvents(); // Pause menus must receive clicks while paused.
   mRenderData.rdPhysXStepTime += mPhysXStepTimer.stop();
+
+  if (playing && !gameplayPaused) {
+    // Snapshot markers after advancing the CPU timelines, then invoke scripts outside scene iteration.
+    std::vector<std::pair<scripting::GameObjectId, scripting::ScriptAnimationEvent>> reports;
+    std::vector<scripting::ScriptAnimationEvent> crossed;
+    constexpr std::size_t maxReports = 4096;
+    for (const auto& instance : mModelInstCamData.micAssimpInstances) {
+      if (!instance || instance->scriptInactive) continue;
+      const auto model = instance->getModel();
+      if (!model || !model->hasAnimations() || model->getBoneList().empty()) continue;
+      const auto owner = mScriptRuntime.FindOwner(instance.get());
+      if (!owner) continue;
+      crossed.clear();
+      instance->updateAnimation(gameplayDelta, reports.size() < maxReports ? &crossed : nullptr);
+      for (auto& event : crossed) {
+        if (reports.size() == maxReports) break;
+        reports.emplace_back(owner, std::move(event));
+      }
+    }
+    for (const auto& [owner, event] : reports) mScriptRuntime.DispatchAnimationEvent(owner, event);
+    mScriptRuntime.DispatchLateUpdate();
+  }
+
+  // Commit the active view after scripts/contacts/timers/animation events, before looking up first-person bones.
+  cam = activeRenderCamera();
+  if (!cam) return false;
+  if (const auto previous = mRuntimeFollowCamera.lock(); previous && previous != cam) previous->setRuntimeFollowTarget(nullptr);
+  const CameraSettings camSettings = cam->getCameraSettings();
+  if (playing) {
+    mPlayCameras.ResolveTarget(controlled, [this](const AssimpInstance* target) {
+      return !target->scriptInactive && bool(mScriptRuntime.FindOwner(target));
+    });
+  } else {
+    const auto type = camSettings.csCamType;
+    const bool following = type == cameraType::thirdPerson || type == cameraType::firstPerson || type == cameraType::stationaryFollowing;
+    cam->setRuntimeFollowTarget(following ? controlled : nullptr);
+  }
+  mRuntimeFollowCamera = cam;
+  const auto cameraTarget = cam->getActiveFollowTarget();
 
   for (const auto& model : mModelInstCamData.micModelList) {
     size_t numberOfInstances = mModelInstCamData.micAssimpInstancesPerModel[model->getModelFileName()].size();
@@ -5664,18 +6066,20 @@ bool VkRenderer::draw(float deltaTime) {
 
           mPerInstanceAnimData.at(animatedInstancesLookupToStore + i) = animData;
 
+          auto& appearance = mInstanceAppearance.at(instanceToStore + i);
+          if (playing) appearance.tint = glm::vec4(instances.at(i)->scriptMaterialColor, 1.0f);
           if (mRenderData.rdApplicationMode == appMode::edit) {
             if (currentSelectedInstance == instances.at(i)) {
-              mSelectedInstance.at(instanceToStore + i).x = mRenderData.rdSelectedInstanceHighlightValue;
+              appearance.selection.x = mRenderData.rdSelectedInstanceHighlightValue;
             } else {
-              mSelectedInstance.at(instanceToStore + i).x = 1.0f;
+              appearance.selection.x = 1.0f;
             }
 
             if (mMousePick) {
-              mSelectedInstance.at(instanceToStore + i).y = static_cast<float>(instSettings.isInstanceIndexPosition);
+              appearance.selection.y = static_cast<float>(instSettings.isInstanceIndexPosition);
             }
           } else {
-            mSelectedInstance.at(instanceToStore + i).x = 1.0f;
+            appearance.selection.x = 1.0f;
           }
 
           if (camSettings.csCamType == cameraType::firstPerson && instances.at(i) == cameraTarget) {
@@ -5683,7 +6087,7 @@ bool VkRenderer::draw(float deltaTime) {
             firstPersonCamBoneMatrixPos = animatedInstancesToStore + i * numberOfBones;
           }
 
-          instances.at(i)->updateAnimation(deltaTime);
+          if (!playing) instances.at(i)->updateAnimation(gameplayDelta);
 
           /* Spatial index for interaction and the minimap, not for physics. */
           const AABB bounds = model->getVisualBounds(instances.at(i)->getWorldTransformMatrix());
@@ -5700,14 +6104,17 @@ bool VkRenderer::draw(float deltaTime) {
             morphData.y = static_cast<int>(instSettings.isFaceAnimType) - 1;
             morphData.z = model->getAnimMeshVertexSize();
           }
-          mFaceAnimPerInstanceData.at(animatedInstancesLookupToStore + i) = morphData;
+          // Morph vertex shaders index this buffer by the same world slot as appearance.
+          mFaceAnimPerInstanceData.at(instanceToStore + i) = morphData;
 
           mRenderData.rdFaceAnimTime += mFaceAnimTimer.stop();
 
           mWorldPosMatrices.at(instanceToStore + i) = instances.at(i)->getWorldTransformMatrix();
 
           /* path update */
-          if (mRenderData.rdEnableNavigation && instSettings.isNavigationEnabled) {
+          if (!gameplayPaused && (!mActivePlayLevels || mActivePlayLevels->entry) &&
+              mRenderData.rdEnableNavigation && instSettings.isNavigationEnabled && !instances.at(i)->scriptParented &&
+              !instances.at(i)->scriptKinematicPose && !instances.at(i)->scriptNavigationOwned && !instances.at(i)->scriptPhysicsRotation) {
             mPathFindingTimer.start();
             int pathTargetInstance = instSettings.isPathTargetInstance;
 
@@ -5759,10 +6166,10 @@ bool VkRenderer::draw(float deltaTime) {
                 /* navigate to next triangle, not the one we may stand on (start triangle)*/
                 int nextTarget = pathToTarget.at(0);
                 glm::vec3 destPos = mPathFinder.getTriangleCenter(nextTarget);
-                instances.at(i)->rotateTo(destPos, deltaTime);
+                instances.at(i)->rotateTo(destPos, gameplayDelta);
               } else {
                 /* empty path means we have only the target itself left */
-                instances.at(i)->rotateTo(pathTargetWorldPos, deltaTime);
+                instances.at(i)->rotateTo(pathTargetWorldPos, gameplayDelta);
               }
 
               if (mRenderData.rdDrawInstancePaths && pathTargetInstance > -1) {
@@ -5824,18 +6231,20 @@ bool VkRenderer::draw(float deltaTime) {
         for (unsigned int i = 0; i < numberOfInstances; ++i) {
           InstanceSettings instSettings = instances.at(i)->getInstanceSettings();
 
+          auto& appearance = mInstanceAppearance.at(instanceToStore + i);
+          if (playing) appearance.tint = glm::vec4(instances.at(i)->scriptMaterialColor, 1.0f);
           if (mRenderData.rdApplicationMode == appMode::edit) {
             if (currentSelectedInstance == instances.at(i)) {
-              mSelectedInstance.at(instanceToStore + i).x = mRenderData.rdSelectedInstanceHighlightValue;
+              appearance.selection.x = mRenderData.rdSelectedInstanceHighlightValue;
             } else {
-              mSelectedInstance.at(instanceToStore + i).x = 1.0f;
+              appearance.selection.x = 1.0f;
             }
 
             if (mMousePick) {
-              mSelectedInstance.at(instanceToStore + i).y = static_cast<float>(instSettings.isInstanceIndexPosition);
+              appearance.selection.y = static_cast<float>(instSettings.isInstanceIndexPosition);
             }
           } else {
-            mSelectedInstance.at(instanceToStore + i).x = 1.0f;
+            appearance.selection.x = 1.0f;
           }
 
           /* Spatial index for interaction and the minimap, not for physics. */
@@ -5868,7 +6277,7 @@ bool VkRenderer::draw(float deltaTime) {
   bool bufferResized = false;
   mUploadToUBOTimer.start();
   bufferResized = ShaderStorageBuffer::uploadSsboData(mRenderData, mPerInstanceAnimDataBuffer, mPerInstanceAnimData);
-  bufferResized |= ShaderStorageBuffer::uploadSsboData(mRenderData, mSelectedInstanceBuffer, mSelectedInstance);
+  bufferResized |= ShaderStorageBuffer::uploadSsboData(mRenderData, mInstanceAppearanceBuffer, mInstanceAppearance);
   bufferResized |= ShaderStorageBuffer::uploadSsboData(mRenderData, mFaceAnimPerInstanceDataBuffer, mFaceAnimPerInstanceData);
   mRenderData.rdUploadToUBOTime += mUploadToUBOTimer.stop();
 
@@ -6175,7 +6584,7 @@ bool VkRenderer::draw(float deltaTime) {
   }
 
   /* save mouse wheel (FOV/ortho scale) after 250ms of inactiviy */
-  if (mMouseWheelScrolling) {
+  if (!playing && mMouseWheelScrolling) {
     std::chrono::time_point<std::chrono::steady_clock> now = std::chrono::steady_clock::now();
     float scrollDelta = std::chrono::duration_cast<std::chrono::microseconds>(now - mMouseWheelLastScrollTime).count() / 1'000'000.0f;
     if (scrollDelta > 0.25f) {
@@ -6188,30 +6597,32 @@ bool VkRenderer::draw(float deltaTime) {
   }
 
   mMatrixGenerateTimer.start();
-  cam->updateCamera(mRenderData, deltaTime);
+  cam->updateCamera(mRenderData, gameplayDelta);
   if (auto* audio = mModelInstCamData.micAudioManager) {
     audio->updateScene(mModelInstCamData.micAssimpInstances, *cam, mPhysX, deltaTime,
                        mRenderData.rdApplicationMode == appMode::play);
   }
 
+  const auto renderView = playing ? mPlayCameras.ComposeView(mScriptRuntime.IsPaused() ? 0.0f : gameplayDelta) :
+      PlayCameras::RenderView{cam->getViewMatrix(), static_cast<float>(camSettings.csFieldOfView), camSettings.csOrthoScale};
   const ImVec2 scale = ImGui::GetIO().DisplayFramebufferScale;
 
   // Auf ganze Framebuffer-Pixel begrenzen.
-  // Voraussetzung: rdWidth/rdHeight enthalten die Framebuffer-Gr��e.
-  const int framebufferWidth = static_cast<int>(mRenderData.rdWidth);
-  const int framebufferHeight = static_cast<int>(mRenderData.rdHeight);
+  // Voraussetzung: rdWidth/rdHeight enthalten die Framebuffer-GrÃƒÂ¯Ã‚Â¿Ã‚Â½ÃƒÂ¯Ã‚Â¿Ã‚Â½e.
+  const int framebufferWidth = static_cast<int>(mRenderData.rdVkbSwapchain.extent.width);
+  const int framebufferHeight = static_cast<int>(mRenderData.rdVkbSwapchain.extent.height);
 
-  const int x0 = std::clamp(
+  const int x0 = playing ? 0 : std::clamp(
       static_cast<int>(mRenderData.rdSceneViewportPos.x * scale.x),
       0, framebufferWidth
   );
 
-  const int y0 = std::clamp(
+  const int y0 = playing ? 0 : std::clamp(
       static_cast<int>(mRenderData.rdSceneViewportPos.y * scale.y),
       0, framebufferHeight
   );
 
-  const int x1 = std::clamp(
+  const int x1 = playing ? framebufferWidth : std::clamp(
       static_cast<int>(
           (mRenderData.rdSceneViewportPos.x +
               mRenderData.rdSceneViewportSize.x) * scale.x
@@ -6219,7 +6630,7 @@ bool VkRenderer::draw(float deltaTime) {
       x0, framebufferWidth
   );
 
-  const int y1 = std::clamp(
+  const int y1 = playing ? framebufferHeight : std::clamp(
       static_cast<int>(
           (mRenderData.rdSceneViewportPos.y +
               mRenderData.rdSceneViewportSize.y) * scale.y
@@ -6237,14 +6648,14 @@ bool VkRenderer::draw(float deltaTime) {
 
       if (camSettings.csCamProjection == cameraProjection::perspective) {
           mMatrices.projectionMatrix = glm::perspectiveRH_ZO(
-              glm::radians(static_cast<float>(camSettings.csFieldOfView)),
+              glm::radians(renderView.fov),
               aspect,
               0.1f,
               500.0f
           );
       }
       else {
-          const float orthoScaling = camSettings.csOrthoScale;
+          const float orthoScaling = renderView.orthoScale;
           const float horizontal = aspect * orthoScaling;
           const float vertical = orthoScaling;
           const float nearFar = 75.0f * orthoScaling;
@@ -6258,7 +6669,9 @@ bool VkRenderer::draw(float deltaTime) {
       mMatrices.projectionMatrix[1][1] *= -1.0f;
   }
 
-  mMatrices.viewMatrix = cam->getViewMatrix();
+  mMatrices.viewMatrix = renderView.view;
+  if (playing) mPlayCameras.Present(mMatrices.projectionMatrix * mMatrices.viewMatrix,
+      glm::vec2(x0, y0), glm::vec2(sceneWidth, sceneHeight));
 
   if (mRenderData.rdEnableTimeOfDay) {
       /* search the two values we are inbetween */
@@ -6294,14 +6707,16 @@ bool VkRenderer::draw(float deltaTime) {
   lightPos.z = std::cos(glm::radians(mRenderData.rdLightSourceAngleNorthSouth));
   lightPos.w = 0.0f; // alpha, ignored
 
-  glm::vec4 lightColor = glm::vec4(mRenderData.rdLightSourceColor * mRenderData.rdLightSourceIntensity, mRenderData.rdLightSourceIntensity);
-  glm::mat4 lightMatrix = glm::mat4(lightPos, lightColor, glm::vec4(mRenderData.rdFogDensity, glm::vec3()), glm::vec4());
-  mMatrices.lightAndFogMatrix = lightMatrix;
+  const scripting::ScriptEnvironmentOverrides noOverrides;
+  const auto& environment = playing ? mScriptRuntime.EnvironmentOverrides() : noOverrides;
+  mMatrices.lighting = composeSceneLighting(lightPos, mRenderData.rdLightSourceColor,
+      mRenderData.rdLightSourceIntensity, mRenderData.rdFogDensity, environment);
 
-  const auto lightCount = std::min(mRenderData.rdPointLights.size(), MaxPointLights);
+  const auto& lights = environment.pointLights ? *environment.pointLights : mRenderData.rdPointLights;
+  const auto lightCount = std::min(lights.size(), MaxPointLights);
   mMatrices.pointLightInfo.x = static_cast<uint32_t>(lightCount);
   for (std::size_t i = 0; i < lightCount; ++i) {
-    const auto& light = mRenderData.rdPointLights[i];
+    const auto& light = lights[i];
     mMatrices.pointLights[i] = { glm::vec4(light.position, light.range), glm::vec4(light.color, light.intensity) };
   }
 
@@ -6404,7 +6819,7 @@ bool VkRenderer::draw(float deltaTime) {
   vkCmdBeginRenderPass(mRenderData.rdCommandBuffer, &rpInfo, VK_SUBPASS_CONTENTS_INLINE);
 
   /* draw skybox only in perspective projection */
-  if (mRenderData.rdDrawSkybox && mSkyboxTexture.descriptorSet && camSettings.csCamProjection == cameraProjection::perspective) {
+  if (environment.skyboxVisible.value_or(mRenderData.rdDrawSkybox) && mSkyboxTexture.descriptorSet && camSettings.csCamProjection == cameraProjection::perspective) {
     vkCmdBindPipeline(mRenderData.rdCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
       mRenderData.rdSkyboxPipeline);
 
@@ -6473,9 +6888,28 @@ bool VkRenderer::draw(float deltaTime) {
 
   uint32_t worldPosOffset = 0;
   uint32_t skinMatOffset = 0;
+  const auto cameraVisibility = playing ? mPlayCameras.VisibilityMask() : scripting::AllGameplayLayers;
+  std::vector<InstanceDrawRange> visibleRanges;
   for (const auto& model : mModelInstCamData.micModelList) {
-    size_t numberOfInstances = mModelInstCamData.micAssimpInstancesPerModel[model->getModelFileName()].size();
+    const auto& instances = mModelInstCamData.micAssimpInstancesPerModel[model->getModelFileName()];
+    const auto numberOfInstances = static_cast<uint32_t>(instances.size());
     if (numberOfInstances > 0 && model->getTriangleCount() > 0) {
+      const InstanceDrawRange fullRange{0, numberOfInstances};
+      std::span<const InstanceDrawRange> ranges(&fullRange, 1);
+      if (playing) {
+        collectVisibleInstanceRanges(numberOfInstances,
+            [&](uint32_t i) {
+              const auto& instance = *instances[i];
+              return playModelVisible(instance.scriptModelVisible, instance.getGameplayLayer(), cameraVisibility);
+            }, visibleRanges);
+        ranges = visibleRanges;
+      }
+      if (ranges.empty()) {
+        // Upload and compute still use the full model group, including hidden slots.
+        worldPosOffset += numberOfInstances;
+        if (model->hasAnimations()) skinMatOffset += numberOfInstances * model->getBoneList().size();
+        continue;
+      }
 
       /* animated models */
       if (model->hasAnimations() && !model->getBoneList().empty()) {
@@ -6511,7 +6945,7 @@ bool VkRenderer::draw(float deltaTime) {
         }
         mRenderData.rdUploadToUBOTime += mUploadToUBOTimer.stop();
 
-        model->drawInstancedNoMorphAnims(mRenderData, numberOfInstances, mMousePick);
+        model->drawInstancedNoMorphAnims(mRenderData, ranges, mMousePick);
 
         /* and if the model has morph anims, draw them in a separate pass  */
         if (model->hasAnimMeshes()) {
@@ -6544,7 +6978,7 @@ bool VkRenderer::draw(float deltaTime) {
           }
           mRenderData.rdUploadToUBOTime += mUploadToUBOTimer.stop();
 
-          model->drawInstancedMorphAnims(mRenderData, numberOfInstances, mMousePick);
+          model->drawInstancedMorphAnims(mRenderData, ranges, mMousePick);
         }
 
         worldPosOffset += numberOfInstances;
@@ -6574,7 +7008,7 @@ bool VkRenderer::draw(float deltaTime) {
         }
         mRenderData.rdUploadToUBOTime += mUploadToUBOTimer.stop();
 
-        model->drawInstanced(mRenderData, numberOfInstances, mMousePick);
+        model->drawInstanced(mRenderData, ranges, mMousePick);
 
         worldPosOffset += numberOfInstances;
       }
@@ -6698,13 +7132,14 @@ bool VkRenderer::draw(float deltaTime) {
       mRenderData.rdLinePipelineLayout, 0, 1, &mRenderData.rdLineDescriptorSet, 0, nullptr);
   }
 
-  if (mRenderData.rdDrawLevelWireframe && !mLevelWireframeMesh->vertices.empty()) {
+  const bool entryLevelDebug = !mActivePlayLevels || mActivePlayLevels->entry;
+  if (entryLevelDebug && mRenderData.rdDrawLevelWireframe && !mLevelWireframeMesh->vertices.empty()) {
     VkDeviceSize offset = 0;
     vkCmdBindVertexBuffers(mRenderData.rdLineCommandBuffer, 0, 1, &mLevelWireframeVertexBuffer.buffer, &offset);
     vkCmdDraw(mRenderData.rdLineCommandBuffer, static_cast<uint32_t>(mLevelWireframeMesh->vertices.size()), 1, 0, 0);
   }
 
-  if (mRenderData.rdDrawLevelOctree && !mLevelOctreeMesh->vertices.empty()) {
+  if (entryLevelDebug && mRenderData.rdDrawLevelOctree && !mLevelOctreeMesh->vertices.empty()) {
     VkDeviceSize offset = 0;
     vkCmdBindVertexBuffers(mRenderData.rdLineCommandBuffer, 0, 1, &mLevelOctreeVertexBuffer.buffer, &offset);
     vkCmdDraw(mRenderData.rdLineCommandBuffer, static_cast<uint32_t>(mLevelOctreeMesh->vertices.size()), 1, 0, 0);
@@ -6731,7 +7166,7 @@ bool VkRenderer::draw(float deltaTime) {
   drawPhysXContactTriangles();
 
   mLevelGroundNeighborUpdateTimer.start();
-  if (mRenderData.rdDrawGroundTriangles) {
+  if (entryLevelDebug && mRenderData.rdDrawGroundTriangles) {
     vkCmdBindPipeline(mRenderData.rdLineCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, mRenderData.rdGroundMeshPipeline);
 
     vkCmdBindDescriptorSets(mRenderData.rdLineCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
@@ -6746,7 +7181,13 @@ bool VkRenderer::draw(float deltaTime) {
   mPhysXPreviewTimer.start();
   drawPhysXColliderPreview();
   drawAudioPreview();
+  const auto debugBatch = playing ? mScriptRuntime.SampleDebugDraw(
+      mRenderData.rdDrawScriptDebug ? mRenderData.rdScriptDebugCategories : 0) : scripting::ScriptDebugDraw::Batch{};
+  if (playing) drawScriptDebug(debugBatch);
   mRenderData.rdPhysXPreviewTime = mPhysXPreviewTimer.stop();
+  if (playing) mScriptRuntime.UpdateUIBindings();
+  updateGameUIPointer(sceneScissor, playing);
+  if (playing) mGameUIRenderer.Draw(mRenderData.rdLineCommandBuffer, sceneScissor, imageIndex, mPlayGameUI, mGameUIPointer, mGameUIFocus, mGameUIDropdown);
 
   vkCmdEndRenderPass(mRenderData.rdLineCommandBuffer);
 
@@ -6757,30 +7198,32 @@ bool VkRenderer::draw(float deltaTime) {
 
   /* behavior update */
   mBehviorTimer.start();
-  mBehaviorManager->update(deltaTime);
+  if (!gameplayPaused) activeBehaviors().update(gameplayDelta);
   mRenderData.rdBehaviorTime += mBehviorTimer.stop();
 
 
   /* imGui overlay */
   mUIGenerateTimer.start();
-  userInterface.createFrame();
-
-  if (mRenderData.rdApplicationMode != appMode::play) {
-    userInterface.hideMouse(mMouseLock);
-    userInterface.createSettingsWindow();
+  if (!mStandaloneGame || !playing) {
+    userInterface.createFrame();
+    if (playing) drawScriptDebugLabels(debugBatch, sceneScissor);
+    if (!playing) {
+      userInterface.hideMouse(mMouseLock);
+      userInterface.createSettingsWindow();
+    }
+    userInterface.createStatusBar();
   }
-
-  /* always draw the status bar */
-  userInterface.createStatusBar();
   mRenderData.rdUIGenerateTime += mUIGenerateTimer.stop();
 
   /* only loaded data right now */
-  if (mGraphEditor->getShowEditor()) {
+  if (mRenderData.rdApplicationMode == appMode::edit && mGraphEditor->getShowEditor()) {
     mGraphEditor->updateGraphNodes(deltaTime);
+    mGraphEditor->createNodeEditorWindow(mRenderData, mModelInstCamData);
   }
 
-  if (mRenderData.rdApplicationMode != appMode::view) {
-    mGraphEditor->createNodeEditorWindow(mRenderData, mModelInstCamData);
+  if (mRenderData.rdApplicationMode == appMode::edit && !mMouseLock) {
+    userInterface.drawPrefabViewportDrop(mMatrices.projectionMatrix * mMatrices.viewMatrix,
+        glm::vec2(x0, y0), glm::vec2(sceneWidth, sceneHeight));
   }
 
   /* use separate ImGui render pass (with VK_ATTACHMENT_LOAD_OP_LOAD) to avoid renderpass incomatibilities */
@@ -6803,7 +7246,7 @@ bool VkRenderer::draw(float deltaTime) {
   vkCmdSetScissor(mRenderData.rdImGuiCommandBuffer, 0, 1, &sceneScissor);
 
   mUIDrawTimer.start();
-  userInterface.render();
+  if (!mStandaloneGame || !playing) userInterface.render();
   mRenderData.rdUIDrawTime = mUIDrawTimer.stop();
 
   vkCmdEndRenderPass(mRenderData.rdImGuiCommandBuffer);
@@ -6829,7 +7272,8 @@ bool VkRenderer::draw(float deltaTime) {
   submitInfo.waitSemaphoreCount = static_cast<uint32_t>(waitSemaphores.size());
   submitInfo.pWaitSemaphores = waitSemaphores.data();
 
-  std::vector<VkSemaphore> signalSemaphores = { mRenderData.rdRenderSemaphore, mRenderData.rdGraphicSemaphore };
+  const auto presentReady = mRenderData.rdPresentReady.at(imageIndex);
+  std::vector<VkSemaphore> signalSemaphores = { presentReady, mRenderData.rdGraphicSemaphore };
 
   submitInfo.signalSemaphoreCount = static_cast<uint32_t>(signalSemaphores.size());
   submitInfo.pSignalSemaphores = signalSemaphores.data();
@@ -6875,7 +7319,7 @@ bool VkRenderer::draw(float deltaTime) {
   VkPresentInfoKHR presentInfo{};
   presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
   presentInfo.waitSemaphoreCount = 1;
-  presentInfo.pWaitSemaphores = &mRenderData.rdRenderSemaphore;
+  presentInfo.pWaitSemaphores = &presentReady;
 
   presentInfo.swapchainCount = 1;
   presentInfo.pSwapchains = &mRenderData.rdVkbSwapchain.swapchain;
@@ -6896,6 +7340,8 @@ bool VkRenderer::draw(float deltaTime) {
 }
 
 void VkRenderer::cleanup() {
+  if (mRenderData.rdApplicationMode == appMode::play) setAppMode(appMode::edit);
+  else mScriptRuntime.Stop();
   mPhysX.clear();
   VkResult result = vkDeviceWaitIdle(mRenderData.rdVkbDevice.device);
   if (result != VK_SUCCESS) {
@@ -6903,6 +7349,7 @@ void VkRenderer::cleanup() {
     return;
   }
 
+  releaseRetiredPlayLevels();
   mSsaoPass.cleanup(mRenderData);
 
   /* delete models and levels to destroy Vulkan objects */
@@ -6956,6 +7403,8 @@ void VkRenderer::cleanup() {
   SkinningPipeline::cleanup(mRenderData, mRenderData.rdAssimpSkinningMorphPipeline);
   SkinningPipeline::cleanup(mRenderData, mRenderData.rdAssimpSkinningMorphSelectionPipeline);
   SkinningPipeline::cleanup(mRenderData, mRenderData.rdAssimpLevelPipeline);
+  cleanupScriptDebug();
+  mGameUIRenderer.Cleanup();
   LinePipeline::cleanup(mRenderData, mRenderData.rdLinePipeline);
 #ifdef GAMEENGINE_PHYSX
   LinePipeline::cleanup(mRenderData, mRenderData.rdPhysXOverlayPipeline);
@@ -6992,7 +7441,7 @@ void VkRenderer::cleanup() {
   ShaderStorageBuffer::cleanup(mRenderData, mPerInstanceAnimDataBuffer);
   ShaderStorageBuffer::cleanup(mRenderData, mShaderModelRootMatrixBuffer);
   ShaderStorageBuffer::cleanup(mRenderData, mShaderBoneMatrixBuffer);
-  ShaderStorageBuffer::cleanup(mRenderData, mSelectedInstanceBuffer);
+  ShaderStorageBuffer::cleanup(mRenderData, mInstanceAppearanceBuffer);
   ShaderStorageBuffer::cleanup(mRenderData, mFaceAnimPerInstanceDataBuffer);
   ShaderStorageBuffer::cleanup(mRenderData, mShaderLevelRootMatrixBuffer);
   ShaderStorageBuffer::cleanup(mRenderData, mIKBoneMatrixBuffer);

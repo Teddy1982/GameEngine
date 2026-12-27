@@ -19,6 +19,9 @@ class AssimpAnimClip {
     float getClipTicksPerSecond();
 
     const unsigned int getNumChannels();
+    const AssimpAnimChannel* getBoneChannel(std::size_t index) const noexcept {
+      return index < mBoneChannels.size() ? mBoneChannels[index].get() : nullptr;
+    }
 
     void setClipName(std::string name);
 
@@ -28,4 +31,5 @@ class AssimpAnimClip {
     float mClipTicksPerSecond = 0.0f;
 
     std::vector<std::shared_ptr<AssimpAnimChannel>> mAnimChannels{};
+    std::vector<std::shared_ptr<AssimpAnimChannel>> mBoneChannels;
 };

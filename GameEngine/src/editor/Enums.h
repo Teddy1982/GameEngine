@@ -7,5 +7,6 @@ enum FileType {
 	MODEL,
 	LEVEL,
 	SCRIPT,
-	AUDIO
+	AUDIO,
+	PREFAB
 };

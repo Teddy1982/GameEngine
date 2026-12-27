@@ -11,6 +11,7 @@
 class Window {
   public:
     bool init(int width, int height, std::string title);
+    bool launchGame(std::string config);
     void mainLoop();
     void cleanup();
 
@@ -23,7 +24,7 @@ class Window {
 
     std::string mWindowTitle;
 
+    AudioManager mAudioManager{}; // Renderer/scripts are destroyed before their audio service.
     std::unique_ptr<VkRenderer> mRenderer = nullptr;
 
-    AudioManager mAudioManager{};
 };

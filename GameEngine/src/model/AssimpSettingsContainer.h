@@ -23,7 +23,6 @@ struct AssimpInstanceSettings {
 };
 
 struct AssimpMultiInstanceSettings {
-  std::string amisModelFileName;
   std::vector<AssimpInstanceSettings> amisMultiInstanceSettings{};
 };
 
@@ -48,6 +47,17 @@ struct CameraSavedSettings {
   CameraSettings cssSavedCameraSettings{};
 };
 
+struct AuthoredPoseEdit {
+  std::weak_ptr<AssimpInstance> instance;
+  scripting::ScriptObjectTransform before, after;
+};
+enum class PoseEditSource { Inspector, Viewport };
+
+struct AuthoredInstanceEdit {
+  std::weak_ptr<AssimpInstance> instance;
+  InstanceSettings before, after;
+};
+
 struct UndoRedoSettings {
   undoRedoObjectType ursObjectType;
   instanceEditMode ursEditMode;
@@ -58,6 +68,10 @@ struct UndoRedoSettings {
   AssimpMultiInstanceSettings ursMultiInstanceSettings{};
   AssimpModelSettings ursModelSettings{};
   CameraSavedSettings ursCameraSetings{};
+  std::vector<AuthoredPoseEdit> ursPoseEdits;
+  std::vector<AuthoredInstanceEdit> ursInstanceEdits;
+  game_ui::Document* ursUIDocument = nullptr;
+  game_ui::Document ursUIBefore, ursUIAfter;
 };
 
 class AssimpSettingsContainer {
@@ -70,6 +84,7 @@ class AssimpSettingsContainer {
     void applyNewInstance(std::shared_ptr<AssimpInstance> instance, int selectedInstanceId, int prevSelectedInstanceId);
     void applyDeleteInstance(std::shared_ptr<AssimpInstance> instance, int selectedInstanceId, int prevSelectedInstanceId);
     void applyNewMultiInstance(std::vector< std::shared_ptr<AssimpInstance>> instances, int selectedInstanceId, int prevSelectedInstanceId);
+    void applyInstanceGroup(std::vector<AuthoredInstanceEdit> edits);
     void applyEditInstanceSettings(std::shared_ptr<AssimpInstance> instance, InstanceSettings newSettings, InstanceSettings oldSettings);
 
     void applyLoadModel(std::shared_ptr<AssimpModel> model, int indexPos, std::shared_ptr<AssimpInstance> firstInstance,
@@ -80,7 +95,14 @@ class AssimpSettingsContainer {
     void applySelectInstance(int selectedInstanceId, int savedSelectedInstanceId);
     void applyChangeEditMode(instanceEditMode editMode, instanceEditMode savedEditMode);
 
+    void applyGameUI(game_ui::Document&, game_ui::Document next);
     void applyEditCameraSettings(std::shared_ptr<Camera> camera, CameraSettings newSettings, CameraSettings oldSettings);
+
+    bool beginPoseEdit(PoseEditSource source, const std::shared_ptr<AssimpInstance>& root,
+        const std::vector<std::shared_ptr<AssimpInstance>>& scene);
+    bool previewPoseEdit(PoseEditSource source, const AssimpInstance& root, const scripting::ScriptObjectTransform& pose);
+    bool finishPoseEdit(std::optional<PoseEditSource> source = {});
+    std::shared_ptr<AssimpInstance> poseEditRoot(PoseEditSource source) const;
 
     void undo();
     void redo();
@@ -108,6 +130,13 @@ class AssimpSettingsContainer {
     void removeStacks();
 
   private:
+    struct ActivePoseEdit {
+      PoseEditSource source;
+      std::vector<AuthoredPoseEdit> poses;
+      instanceEditMode editMode;
+      int selection;
+    };
+    std::optional<ActivePoseEdit> mPoseEdit;
     std::weak_ptr<AssimpInstance> mNullInstance{};
 
     void removeRedoStack();

@@ -13,6 +13,13 @@ int main(int argc, char *argv[]) {
     return -1;
   }
 
+  if (argc > 1 && std::string(argv[1]) == "--play") {
+    if (argc != 3 || !w->launchGame(argv[2])) {
+      Logger::log(1, "Could not launch Play; use --play <scene.acfg>\n");
+      w->cleanup();
+      return 1;
+    }
+  }
   w->mainLoop();
 
   w->cleanup();

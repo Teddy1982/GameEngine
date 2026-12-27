@@ -1,0 +1,9 @@
+#include "{{FILE_NAME}}.h"
+#include "ScriptModule.h"
+
+void {{CLASS_NAME}}::OnStart(scripting::ScriptContext& /*context*/) {}
+void {{CLASS_NAME}}::OnUpdate(scripting::ScriptContext& /*context*/, float /*deltaTime*/) {}
+void {{CLASS_NAME}}::OnFixedUpdate(scripting::ScriptContext& /*context*/, float /*deltaTime*/) {}
+void {{CLASS_NAME}}::OnDestroy(scripting::ScriptContext& /*context*/) {}
+
+GAMEENGINE_SCRIPT({{FILE_NAME}}, {{CLASS_NAME}}, "{{FILE_NAME}}", "{{FILE_NAME}}")

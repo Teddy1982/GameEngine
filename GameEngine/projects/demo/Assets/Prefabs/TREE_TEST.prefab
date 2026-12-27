@@ -1,0 +1,23 @@
+prefab-version: 2
+nodes:
+  - name: Voxel.glb
+    object:
+      model-file: Models/Voxel/Voxel.glb
+      position:
+        - 0
+        - 0
+        - 0
+      rotation:
+        - 0
+        - 0
+        - 0
+      scale: 1
+      swap-axes: false
+      1st-anim-clip-number: 0
+      2nd-anim-clip-number: 0
+      anim-clip-speed: 1
+      anim-blend-factor: 0
+      target-of-cameras:
+        []
+      enable-navigation: false
+      path-target-instance: -1

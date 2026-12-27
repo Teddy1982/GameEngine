@@ -1,0 +1,26 @@
+scene-version: 1
+objects:
+  - model-file: Models/Voxel/Voxel.glb
+    object-name: Scene Switch
+    position: [0, 0, 0]
+    rotation: [0, 0, 0]
+    scale: 1
+    swap-axes: false
+    1st-anim-clip-number: 0
+    2nd-anim-clip-number: 0
+    anim-clip-speed: 1
+    anim-blend-factor: 0
+    scripting:
+      components:
+        - class: Example.SceneSwitch
+          project: demo
+          properties:
+            Destination: {type: string, value: '@entry'}
+cameras:
+  - camera-name: FreeCam
+    position: [0, 1, 6]
+    view-azimuth: 0
+    view-elevation: -8
+    camera-type: 4
+    camera-projection: 0
+    field-of-view: 75

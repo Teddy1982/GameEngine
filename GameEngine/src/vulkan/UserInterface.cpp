@@ -1,3 +1,4 @@
+#include "../editor/GameUIEditor.h"
 #include <algorithm>
 #include <string>
 #include <limits>
@@ -15,6 +16,10 @@
 #include <imnodes.h>
 
 #include <filesystem>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
 
 #include "UserInterface.h"
 #include "CommandBuffer.h"
@@ -26,9 +31,70 @@
 #include "../octree/BoundingBox3D.h"
 #include "../tools/Tools.h"
 #include "../tools/Controls.h"
+#include "../scripting/ProjectScripts.h"
+#include "../editor/ScriptComponentEdits.h"
+#include "../tools/PrefabAssets.h"
 #include "../editor/user_interface_globals.h"
 
 #include "imgui_internal.h"
+
+namespace {
+void drawScriptBuildConsole(scripting::ProjectScripts& project, bool* open) {
+    static ImGuiTextFilter filter;
+    static bool info = true, warnings = true, errors = true;
+    if (ImGui::Begin("Script Build Console", open)) {
+        ImGui::Text("%s", scripting::BuildStateName(project.State()));
+        ImGui::TextWrapped("%s", project.BuildStatus().c_str());
+        if (ImGui::Button("Open build.log")) project.OpenBuildLog();
+        ImGui::SameLine();
+        filter.Draw("Filter");
+        ImGui::Checkbox("Info", &info); ImGui::SameLine();
+        ImGui::Checkbox("Warnings", &warnings); ImGui::SameLine();
+        ImGui::Checkbox("Errors", &errors);
+        if (ImGui::BeginChild("Build messages")) {
+            for (const auto& entry : project.Messages()) {
+                using scripting::BuildSeverity;
+                if ((entry.severity == BuildSeverity::Info && !info) ||
+                    (entry.severity == BuildSeverity::Warning && !warnings) ||
+                    (entry.severity == BuildSeverity::Error && !errors) || !filter.PassFilter(entry.text.c_str())) continue;
+                const bool location = !entry.file.empty() && entry.line > 0;
+                if (entry.severity != BuildSeverity::Info) ImGui::PushStyleColor(ImGuiCol_Text,
+                    entry.severity == BuildSeverity::Error ? ImVec4(1, .45f, .4f, 1) : ImVec4(1, .8f, .35f, 1));
+                // Diagnostic text is display-only, not an ImGui ID or format string.
+                ImGui::TextUnformatted(entry.text.c_str());
+                if (location && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                    project.OpenVisualStudio(entry.file, entry.line);
+                if (entry.severity != BuildSeverity::Info) ImGui::PopStyleColor();
+            }
+        }
+        ImGui::EndChild();
+    }
+    ImGui::End();
+}
+
+void drawCreateScriptPopup(scripting::ProjectScripts& project, bool open) {
+    static std::string scriptName;
+    static bool openAfterCreate = true;
+    if (open) {
+        scriptName.clear();
+        ImGui::OpenPopup("Create C++ Script");
+    }
+    if (!ImGui::BeginPopupModal("Create C++ Script", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    ImGui::Text("Project: %s / Assets/Scripts", project.Name().c_str());
+    ImGui::InputText("Script name", &scriptName);
+    ImGui::Checkbox("Open in Visual Studio", &openAfterCreate);
+    ImGui::BeginDisabled(!scripting::IsValidName(scriptName));
+    if (ImGui::Button("Create") && project.Create(scriptName)) {
+        if (openAfterCreate) project.OpenVisualStudio(project.SourceDirectory() / (scriptName + ".cpp"));
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+    ImGui::TextWrapped("%s", project.Status().c_str());
+    ImGui::EndPopup();
+}
+} // namespace
 
 bool UserInterface::init(VkRenderData& renderData, ModelInstanceCamData& modInstCamData) {
   this->renderData = &renderData;
@@ -138,7 +204,7 @@ void UserInterface::createFrame() {
   ImGui::NewFrame();
 
   
- ImGuiID dockspaceId = ImGui::DockSpaceOverViewport(
+ mSceneDockspace = ImGui::DockSpaceOverViewport(
       ImGui::GetMainViewport(),
       ImGuiDockNodeFlags_NoDockingInCentralNode |
       ImGuiDockNodeFlags_PassthruCentralNode
@@ -146,12 +212,12 @@ void UserInterface::createFrame() {
   
   if (!mHideEditor) {
       inspectorWindow.createFrame();
-      projectWindow.createFrame();
+      projectWindow.createFrame(renderData->rdApplicationMode == appMode::edit);
       createPositionsWindow();
   }
 
   if (ImGuiDockNode* centralNode =
-      ImGui::DockBuilderGetCentralNode(dockspaceId)) {
+      ImGui::DockBuilderGetCentralNode(mSceneDockspace)) {
 
       const ImVec2 mainPos = ImGui::GetMainViewport()->Pos;
 
@@ -166,6 +232,54 @@ void UserInterface::createFrame() {
           centralNode->Size.y
       );
   }
+}
+
+void UserInterface::drawPrefabViewportDrop(const glm::mat4& projectionView, glm::vec2 origin, glm::vec2 size) {
+    const auto* project = modInstCamData ? modInstCamData->micProjectScripts : nullptr;
+    const auto* payload = ImGui::GetDragDropPayload();
+    if (mHideEditor || !project || !modInstCamData->micQueueViewportPrefab || !payload ||
+        !payload->IsDataType(scripting::editor::AssetDragType) ||
+        ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) return;
+    const auto path = scripting::editor::DecodeAssetDrag(payload->Data, payload->DataSize, project->ProjectRevision());
+    const auto reference = scripting::editor::FromAssetPath<scripting::PrefabReference>(path);
+    const auto& scale = ImGui::GetIO().DisplayFramebufferScale;
+    if (!reference || !(size.x > 0 && size.y > 0 && scale.x > 0 && scale.y > 0)) return;
+    const auto* viewport = ImGui::GetMainViewport();
+    const auto* dock = ImGui::DockBuilderGetNode(mSceneDockspace);
+    if (!dock || !dock->HostWindow || !dock->CentralNode || !dock->CentralNode->IsEmpty()) return;
+    const auto& gui = *ImGui::GetCurrentContext();
+    const auto mouse = gui.IO.MousePos;
+    const auto* target = ImGui::FindWindowByName("##PrefabViewportTarget");
+    // Hover routing uses the previous frame. Also check live window rectangles so a panel
+    // appearing or moving over the scene cannot turn a release into a placement behind it.
+    for (const auto* window : gui.Windows) {
+        if (!window->Active || window->Hidden || window->IsFallbackWindow || window == target ||
+            window == dock->HostWindow || window == dock->HostWindow->ParentWindow ||
+            window->Viewport->ID != viewport->ID || (window->Flags & ImGuiWindowFlags_Tooltip)) continue;
+        if (window->OuterRectClipped.Contains(mouse)) return;
+    }
+    const ImVec2 min{viewport->Pos.x + origin.x / scale.x, viewport->Pos.y + origin.y / scale.y};
+    const ImVec2 max{min.x + size.x / scale.x, min.y + size.y / scale.y};
+
+    // The central dock node is a hit-test hole, not an ImGui window. Put a drop target behind
+    // the dock host only during the drag. Other windows keep precedence; ordinary input is unchanged.
+    ImGui::SetNextWindowViewport(viewport->ID);
+    ImGui::SetNextWindowPos(min);
+    ImGui::SetNextWindowSize({max.x - min.x, max.y - min.y});
+    const auto flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoDocking |
+        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoNav |
+        ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoBringToFrontOnFocus;
+    if (ImGui::Begin("##PrefabViewportTarget", nullptr, flags)) {
+        ImGui::BringWindowToDisplayBack(ImGui::GetCurrentWindow());
+        const glm::vec2 pixel{(mouse.x - viewport->Pos.x) * scale.x, (mouse.y - viewport->Pos.y) * scale.y};
+        if (const auto point = prefab::ViewportPlacement(projectionView, pixel, origin, size);
+            point && ImGui::BeginDragDropTargetCustom({min, max}, ImGui::GetID("ViewportPrefabDrop"))) {
+            if (const auto* accepted = ImGui::AcceptDragDropPayload(scripting::editor::AssetDragType);
+                accepted && accepted->IsDelivery()) modInstCamData->micQueueViewportPrefab(reference->path, *point);
+            ImGui::EndDragDropTarget();
+        }
+    }
+    ImGui::End();
 }
 
 #ifdef GAMEENGINE_PHYSX
@@ -232,17 +346,58 @@ void UserInterface::createPointLightsWindow() {
         ImGui::Text("Scene lights: %zu / %zu", lights.size(), MaxPointLights);
         for (std::size_t i = 0; i < lights.size(); ++i) {
             ImGui::PushID(static_cast<int>(i));
+
             bool remove = false;
             const std::string label = "Point Light " + std::to_string(i + 1);
+
             if (ImGui::CollapsingHeader(label.c_str())) {
                 PointLight edited = lights[i];
+
                 if (drawFields(edited) && edited.isValid()) {
                     lights[i] = edited;
                     sceneChanged = true;
                 }
+
+                // Kamera auf die Lichtquelle zentrieren
+                if (ImGui::Button("Center Target")) {
+
+                    auto& cameras = modInstCamData->micCameras;
+
+                    // Standardmäßige FreeCam verwenden
+                    if (!cameras.empty() && cameras[0]) {
+
+                        modInstCamData->micSelectedCamera = 0;
+                        auto& camera = cameras[0];
+                        const float distance = 5.0f;
+
+                        // Aktuelle Blickrichtung berechnen
+                        const float yaw = glm::radians(camera->getAzimuth());
+                        const float pitch = glm::radians(camera->getElevation());
+
+                        const glm::vec3 direction = glm::normalize(glm::vec3(
+                            glm::sin(yaw) * glm::cos(pitch),
+                            glm::sin(pitch),
+                            -glm::cos(yaw) * glm::cos(pitch)
+                        ));
+
+                        // Kameraposition relativ zur Lichtquelle berechnen
+                        const glm::vec3 cameraPosition =
+                            lights[i].position - direction * distance;
+
+                        camera->setWorldPosition(cameraPosition);
+
+                        // Markierungen der Lichtquellen aktivieren
+                        renderData->rdDrawPointLightMarkers = true;
+                    }
+                }
+
+                ImGui::SameLine();
+
                 remove = ImGui::Button("Remove from Scene");
             }
+
             ImGui::PopID();
+
             if (remove) {
                 lights.erase(lights.begin() + i);
                 sceneChanged = true;
@@ -332,10 +487,14 @@ void UserInterface::createSettingsWindow() {
     bool openUnsavedChangesLoadDialog = false;
     bool openUnsavedChangesExitDialog = false;
 
+    static bool showBuildConsole = false;
+    bool openScriptPopup = false;
+    auto* scripts = modInstCamData->micProjectScripts;
     if (ImGui::BeginMainMenuBar()) {
         if (ImGui::BeginMenu("File")) {
-            ImGui::MenuItem("New Config", "CTRL+N", &renderData->rdNewConfigRequest);
-            ImGui::MenuItem("Load Config", "CTRL+L", &renderData->rdLoadConfigRequest);
+            const bool canChangeScene = !scripts || !scripts->IsCompiling();
+            ImGui::MenuItem("New Config", "CTRL+N", &renderData->rdNewConfigRequest, canChangeScene);
+            ImGui::MenuItem("Load Config", "CTRL+L", &renderData->rdLoadConfigRequest, canChangeScene);
             ImGui::MenuItem("Save Config", "CTRL+S", &renderData->rdSaveConfigRequest);
             ImGui::MenuItem("Exit", "CTRL+Q", &renderData->rdRequestApplicationExit);
             ImGui::EndMenu();
@@ -383,6 +542,33 @@ void UserInterface::createSettingsWindow() {
             ImGui::EndMenu();
         }
 
+        if (ImGui::BeginMenu("Tools")) {
+            const bool canEdit = scripts && !scripts->Name().empty() && renderData->rdApplicationMode == appMode::edit;
+            const bool canBuild = canEdit && !scripts->IsCompiling();
+            if (ImGui::MenuItem("Open Visual Studio", nullptr, false, canEdit && !scripts->OpeningVisualStudio())) scripts->OpenVisualStudio();
+            if (ImGui::MenuItem("Generate Project Files", nullptr, false, canBuild)) scripts->GenerateProjectFiles();
+            if (ImGui::MenuItem("Generate Script Debugger Profile", nullptr, false, canBuild)) {
+                wchar_t exe[32768];
+                const auto length = GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe)));
+                if (length && length < std::size(exe)) scripts->GenerateDebugProfile(std::filesystem::path(std::wstring(exe, length)));
+            }
+            if (ImGui::MenuItem("Create C++ Script...", nullptr, false, canBuild)) openScriptPopup = true;
+            ImGui::Separator();
+            if (ImGui::MenuItem("Compile Game Scripts", nullptr, false, canBuild)) { scripts->Compile(); showBuildConsole = true; }
+            if (ImGui::MenuItem("Cancel Script Build", nullptr, false, canEdit && scripts->IsCompiling())) scripts->CancelBuild();
+            if (ImGui::MenuItem("Reload Game Scripts", nullptr, false, canBuild)) scripts->Reload();
+            ImGui::MenuItem("Script Build Console", nullptr, &showBuildConsole, scripts != nullptr);
+            if (scripts) {
+                bool automatic = scripts->AutoCompile();
+                if (ImGui::MenuItem("Auto Compile", nullptr, &automatic, canEdit)) scripts->SetAutoCompile(automatic);
+                automatic = scripts->AutoReload();
+                if (ImGui::MenuItem("Auto Reload", nullptr, &automatic, canEdit)) scripts->SetAutoReload(automatic);
+                ImGui::TextDisabled("%s", scripting::BuildStateName(scripts->State()));
+            }
+            if (!canEdit) ImGui::TextDisabled("Select a project in Edit mode.");
+            ImGui::EndMenu();
+        }
+
         if (ImGui::BeginMenu("Controls")) {
             ImGui::MenuItem("Controls...", nullptr, &mControlsWindowOpen);
             ImGui::EndMenu();
@@ -393,11 +579,22 @@ void UserInterface::createSettingsWindow() {
             ImGui::MenuItem("Status Bar", nullptr, &mStatusBarVisible);
             ImGui::MenuItem("Level Settings", nullptr, &mShowLevelSettings);
             ImGui::MenuItem("Show Loaded Levels", nullptr, &mLoadedLevels);
+            ImGui::MenuItem("UI Editor", nullptr, &mShowGameUIEditor);
             ImGui::MenuItem("Show GameObjects", nullptr, &mShowGameObjects);
             if (ImGui::MenuItem("Draw Skybox", nullptr, &renderData->rdDrawSkybox, !renderData->rdSkyboxFile.empty())) {
                 modInstCamData->micSetConfigDirtyCallbackFunction(true);
             }
             ImGui::MenuItem("Point Light Markers", nullptr, &renderData->rdDrawPointLightMarkers);
+            if (ImGui::BeginMenu("Script Debug")) {
+                ImGui::MenuItem("Draw in Play", nullptr, &renderData->rdDrawScriptDebug);
+                constexpr const char* labels[] = {"Gameplay", "Physics", "Navigation", "AI"};
+                for (unsigned i = 0; i < std::size(labels); ++i) {
+                    const unsigned bit = 1u << i;
+                    if (ImGui::MenuItem(labels[i], nullptr, (renderData->rdScriptDebugCategories & bit) != 0))
+                        renderData->rdScriptDebugCategories ^= bit;
+                }
+                ImGui::EndMenu();
+            }
             if (ImGui::MenuItem("SSAO", nullptr, mSsaoWindowOpen)) {
                 mSsaoWindowOpen = true;
                 ImGui::SetWindowFocus("SSAO###CacaoSettings");
@@ -417,6 +614,8 @@ void UserInterface::createSettingsWindow() {
         }
         ImGui::EndMainMenuBar();
     }
+    if (scripts && renderData->rdApplicationMode == appMode::edit) drawCreateScriptPopup(*scripts, openScriptPopup);
+    if (scripts && showBuildConsole) drawScriptBuildConsole(*scripts, &showBuildConsole);
 
     if (renderData->rdApplicationMode == appMode::edit && !mHideEditor) {
         createPointLightsWindow();
@@ -831,6 +1030,13 @@ void UserInterface::createSettingsWindow() {
         levelHierarchy.createFrame();
     }
 
+    if (mShowGameUIEditor && !mHideEditor && renderData->rdApplicationMode == appMode::edit) {
+        mGameUIEditorAssets.Update(*renderData, *modInstCamData);
+        game_ui::DrawEditor(*modInstCamData, mGameUIEditorAssets);
+    } else {
+        mGameUIEditorAssets.Clear();
+    }
+
     if (mShowGameObjects && !mHideEditor) {
         gameObjectHierarchy.createFrame(renderData->rdApplicationMode == appMode::edit);
     }
@@ -864,7 +1070,7 @@ void UserInterface::createStatusBar() {
         ImGuiWindowFlags_NoScrollbar |
         ImGuiWindowFlags_NoResize;
 
-    // Ausgew�hlte Instanz pr�fen.
+    // AusgewÃƒÆ’Ã‚Â¯Ãƒâ€šÃ‚Â¿Ãƒâ€šÃ‚Â½hlte Instanz prÃƒÆ’Ã‚Â¯Ãƒâ€šÃ‚Â¿Ãƒâ€šÃ‚Â½fen.
     const int instanceIndex = modInstCamData->micSelectedInstance;
     const auto& instances = modInstCamData->micAssimpInstances;
 
@@ -894,7 +1100,7 @@ void UserInterface::createStatusBar() {
             }
         }
 
-        // Auch die ausgew�hlte Kamera pr�fen.
+        // Auch die ausgewÃƒÆ’Ã‚Â¯Ãƒâ€šÃ‚Â¿Ãƒâ€šÃ‚Â½hlte Kamera prÃƒÆ’Ã‚Â¯Ãƒâ€šÃ‚Â¿Ãƒâ€šÃ‚Â½fen.
         const int cameraIndex = modInstCamData->micSelectedCamera;
         const auto& cameras = modInstCamData->micCameras;
 
@@ -1243,7 +1449,7 @@ void UserInterface::resetPositionWindowOctreeView() {
 }
 
 void UserInterface::render() {
-    // Falls die Steuerung ver�ndert wird, erscheint dieses Fenster
+    // Falls die Steuerung verÃƒÆ’Ã‚Â¯Ãƒâ€šÃ‚Â¿Ãƒâ€šÃ‚Â½ndert wird, erscheint dieses Fenster
     if (mControlsSetting) {
         ImGui::SetNextWindowPos(thinkingWindowPos);
         ImGui::SetNextWindowSize(ImVec2(250, 100));
@@ -1259,6 +1465,7 @@ void UserInterface::render() {
 }
 
 void UserInterface::cleanup() {
+  mGameUIEditorAssets.Clear();
   ImGui_ImplVulkan_Shutdown();
   ImGui_ImplGlfw_Shutdown();
 

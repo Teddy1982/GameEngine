@@ -8,6 +8,8 @@ void AssimpAnimClip::addChannels(aiAnimation* animation, float maxClipDuration, 
 
   Logger::log(1, "%s: - loading clip %s, duration %lf (%lf ticks per second)\n", __FUNCTION__, mClipName.c_str(), mClipDuration, mClipTicksPerSecond);
 
+  mAnimChannels.clear();
+  mBoneChannels.assign(boneList.size(), nullptr);
   for (unsigned int i = 0; i < animation->mNumChannels; ++i) {
     std::shared_ptr<AssimpAnimChannel> channel = std::make_shared<AssimpAnimChannel>();
 
@@ -17,7 +19,9 @@ void AssimpAnimClip::addChannels(aiAnimation* animation, float maxClipDuration, 
     const auto bonePos = std::find_if(boneList.begin(), boneList.end(),
       [targetNodeName](std::shared_ptr<AssimpBone> bone) { return bone->getBoneName() == targetNodeName; } );
     if (bonePos != boneList.end()) {
-      channel->setBoneId((*bonePos)->getBoneId());
+      const auto id = (*bonePos)->getBoneId();
+      channel->setBoneId(id);
+      if (id < mBoneChannels.size()) mBoneChannels[id] = channel;
       Logger::log(1, "%s: -- loading channel %i for node '%s' in pos %i\n", __FUNCTION__, i, animation->mChannels[i]->mNodeName.C_Str(), channel->getBoneId());
     } else {
       Logger::log(1, "%s warning: skipping channel %i for node '%s'\n", __FUNCTION__, i, animation->mChannels[i]->mNodeName.C_Str());

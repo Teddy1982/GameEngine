@@ -148,6 +148,26 @@ bool Texture::loadTexture(VkRenderData& renderData, VkTextureData& texData, std:
   return true;
 }
 
+bool Texture::loadRGBA(VkRenderData& rd, VkTextureData& texture, const unsigned char* pixels,
+    uint32_t width, uint32_t height) {
+  if (!pixels || !width || !height || width > 2048 || height > 2048) return false;
+  VkBufferCreateInfo buffer{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+  buffer.size = VkDeviceSize(width) * height * 4;
+  buffer.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+  VmaAllocationCreateInfo allocation{};
+  allocation.usage = VMA_MEMORY_USAGE_AUTO;
+  allocation.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+  VkTextureStagingBuffer staging;
+  VmaAllocationInfo info{};
+  if (vmaCreateBuffer(rd.rdAllocator, &buffer, &allocation, &staging.stagingBuffer, &staging.stagingBufferAlloc, &info) != VK_SUCCESS) return false;
+  std::memcpy(info.pMappedData, pixels, static_cast<std::size_t>(buffer.size));
+  const bool uploaded = vmaFlushAllocation(rd.rdAllocator, staging.stagingBufferAlloc, 0, buffer.size) == VK_SUCCESS &&
+      uploadToGPU(rd, texture, staging, width, height, false, 1);
+  if (staging.stagingBuffer) vmaDestroyBuffer(rd.rdAllocator, staging.stagingBuffer, staging.stagingBufferAlloc);
+  if (!uploaded) cleanup(rd, texture);
+  return uploaded;
+}
+
 bool Texture::uploadToGPU(VkRenderData& renderData, VkTextureData& texData, VkTextureStagingBuffer &stagingData,
       uint32_t width, uint32_t height, bool generateMipmaps, uint32_t mipmapLevels) {
 
@@ -177,6 +197,7 @@ bool Texture::uploadToGPU(VkRenderData& renderData, VkTextureData& texData, VkTe
 
   /* upload */
   VkCommandBuffer uploadCommandBuffer = CommandBuffer::createSingleShotBuffer(renderData, renderData.rdCommandPool);
+  if (!uploadCommandBuffer) return false;
 
   VkImageSubresourceRange stagingBufferRange{};
   stagingBufferRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
@@ -190,6 +211,8 @@ bool Texture::uploadToGPU(VkRenderData& renderData, VkTextureData& texData, VkTe
   stagingBufferTransferBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
   stagingBufferTransferBarrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
   stagingBufferTransferBarrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+  stagingBufferTransferBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  stagingBufferTransferBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
   stagingBufferTransferBarrier.image = texData.image;
   stagingBufferTransferBarrier.subresourceRange = stagingBufferRange;
   stagingBufferTransferBarrier.srcAccessMask = 0;
@@ -220,6 +243,8 @@ bool Texture::uploadToGPU(VkRenderData& renderData, VkTextureData& texData, VkTe
   } else {
     stagingBufferShaderBarrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
   }
+  stagingBufferShaderBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  stagingBufferShaderBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
   stagingBufferShaderBarrier.image = texData.image;
   stagingBufferShaderBarrier.subresourceRange = stagingBufferRange;
   stagingBufferShaderBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -319,6 +344,7 @@ bool Texture::uploadToGPU(VkRenderData& renderData, VkTextureData& texData, VkTe
 
   bool commandResult = CommandBuffer::submitSingleShotBuffer(renderData, renderData.rdCommandPool, uploadCommandBuffer, renderData.rdGraphicsQueue);
   vmaDestroyBuffer(renderData.rdAllocator, stagingData.stagingBuffer, stagingData.stagingBufferAlloc);
+  stagingData = {};
 
   if (!commandResult) {
     Logger::log(1, "%s error: could not submit texture transfer commands\n", __FUNCTION__);

@@ -1,0 +1,30 @@
+prefab-version: 2
+nodes:
+  - name: Prefab Group
+    object:
+      model-file: Models/voxel/Voxel.glb
+      position: [0, 0, 0]
+      rotation: [0, 30, 0]
+      scale: 1
+      scripting:
+        components:
+          - class: Example.StructuredProperties
+            project: demo
+            properties:
+              Anchor: {type: gameobject-ref, value: ""}
+    object-links:
+      - {name: Anchor, slot: 0, target: 2}
+  - name: Prefab Child
+    parent: 0
+    object:
+      model-file: Models/voxel/Voxel.glb
+      position: [3, 0, 0]
+      rotation: [0, 0, 0]
+      scale: 0.7
+  - name: Prefab Grandchild
+    parent: 1
+    object:
+      model-file: Models/voxel/Voxel.glb
+      position: [2, 0, 0]
+      rotation: [0, 0, 0]
+      scale: 0.7

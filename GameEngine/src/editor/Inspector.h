@@ -1,6 +1,7 @@
 /* Dear ImGui */
 #pragma once
 #include <string>
+#include <optional>
 #include <vector>
 
 #include <imgui.h>
@@ -10,6 +11,7 @@
 #include "../model/AssimpInstance.h"
 #include "../vulkan/ModelInstanceCamData.h"
 #include "../model/InstanceSettings.h"
+#include "ScriptComponentEdits.h"
 #include "../tools/CameraSettings.h"
 #include "../tools/Camera.h"
 #include "../model/SingleInstanceBehavior.h"
@@ -26,6 +28,9 @@ public:
 
     void setData(std::string filename, FileType filetype);
     void createFrame();
+    void pumpScriptAttachment();
+    void cancelScriptAttachment(std::uint64_t object);
+    void drawScriptContextActions(const GameObject& object);
 
     bool init(VkRenderData& rData);
 
@@ -33,10 +38,12 @@ public:
         modInstCamData = &data;
     }
 
-    void createFrameModel();
+    void createFrameDefault();
     void drawAudioSources();
 
-    void createPositionsWindow(VkRenderData& renderData, ModelInstanceCamData& modInstCamData);
+    bool showFrameGameobjects = false;
+
+    //void createPositionsWindow(VkRenderData& renderData, ModelInstanceCamData& modInstCamData);
     //void resetPositionWindowOctreeView();
 
     std::string selFilename = "";
@@ -122,7 +129,7 @@ public:
     int mManyInstanceCreateNum = 1;
     int mManyInstanceCloneNum = 1;
 
-    InstanceSettings mSavedInstanceSettings{};
+    bool mPoseWidgetActive = false;
     std::shared_ptr<AssimpInstance> mCurrentInstance = nullptr;
     std::shared_ptr<AssimpModel> mCurrentModel = nullptr;
 
@@ -148,6 +155,18 @@ public:
     ModelInstanceCamData* modInstCamData = nullptr;
 
 private:
+    void drawScripting();
+    void drawScriptCreatePopup(const GameObject& object, scripting::ProjectScripts& project);
+    void queueScriptCreation(const GameObject& object, bool attach);
+    std::optional<scripting::editor::AttachmentTarget> mPendingScript;
+    std::string mScriptCreateName, mScriptActionStatus;
+    std::uint64_t mScriptCreateObject = 0;
+    bool mCreateAndAttach = false, mOpenScriptCreate = false;
+    std::string mNewScriptVariableName;
+    int mNewScriptVariableType = 0;
+    std::string mScriptVariableRenameError;
+    std::uint64_t mScriptVariableObjectId = 0;
+
     void drawAudioFileDialog();
     void drawSoundAssets();
     void drawAudioSurfaces();

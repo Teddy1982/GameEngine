@@ -1,0 +1,29 @@
+# Visual Studio
+.vs/
+*.vsidx
+*.suo
+*.user
+*.VC.db
+*.VC.opendb
+
+# Build-Verzeichnisse
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+ipch/
+
+# Compiler- und Linker-Dateien
+*.obj
+*.iobj
+*.ipdb
+*.ilk
+*.pdb
+*.pch
+*.tlog
+*.idb
+*.lastbuildstate
+
+# Temporäre Dateien
+*.tmp
+*.log

@@ -1,0 +1,18 @@
+﻿# Game UI — Fortsetzungsstand 23.12.2026
+
+Repository: `D:\Programmieren\VisualC++Progs\GameEngine`. `GameEngine.sln` liegt hier. Engine-Arbeitsverzeichnis für relative Assets ist `GameEngine/`. Ausführliches Fortsetzungsprotokoll: `GameEngine/PROMPT_GAME_UI.txt`. Bedienung, Architektur und Script-API: `GameEngine/docs/GameUI.md`. Vorhandene lokale Änderungen nicht zurücksetzen.
+
+## Abgearbeitet
+- **1–3:** Canvas, 2D-Transform, Panel, Text, Image, Button und Progress Bar; verschachteltes Anchor-/Pivot-Layout mit Referenzauflösung; Dear-ImGui-unabhängige Vulkan-Zeichnung mit Alpha, Bildtexturen und TrueType-Atlas. Synchronisation folgt der bestehenden Engine mit einem Frame in Flight.
+- **4–6:** `Hierarchy → Game UI → Create UI`, Inspector, GUIDs, Duplikat/Löschen/Reparent und gemeinsame Undo-Historie. `View → UI Editor` bietet dockbare 2D-Layoutvorschau, Auswahl, Move und pivotkorrektes Resize inklusive Kinderlayout. Native Anzeige im Play-Modus und Standalone; die Editor-Vorschau verwendet Bildumrisse und den Editor-Font.
+- **7–8:** GLFW-Mausereignisse, Button-Hover/Press/Release/Click, optionale modale Panels, Release-Routing und Abbruch bei Fokusverlust, Resize und Szenenwechsel. `ctx.UI()` (ABI 38) bietet typgeprüfte Mutationen und Button-Abonnements; keine DLL-Callbacks in der Event-Queue.
+- **9–11:** Fortschrittsbindung an numerische GameObject-Variablen, optionale rückwärtskompatible YAML-Blöcke für `.acfg` und `.scene.yml`, `config/GameUIDemo.acfg` und `GameUIPreview.scene.yml` mit HUD und `GameUIDemo.cpp`.
+
+## Verifiziert
+- VS 2022 MSBuild Debug/Release x64: erfolgreich, mit Warnungen. `RunGameUITests.cmd`, `RunScriptingTests.cmd` und `spirv-val` für beide UI-Shader: erfolgreich.
+- Standalone-Smoke-Test mit tatsächlich geladener `VK_LAYER_KHRONOS_validation`: Demo-DLL gebaut, Overlay mit 228 Vertices und 3 Texturbatches aufgezeichnet, reguläres Ende (Exit 0), keine Vulkan-Validierungsfehler. Ergänzende interaktive Prüfung im Abschlussprotokoll. Logs unter `%TEMP%\gameui-final-*`.
+
+## Abschluss und bekannte Grenzen
+- Siehe `GameEngine/PROMPT_GAME_UI.txt`, Abschnitt „Abschlussprüfung“, für die interaktiven Ergebnisse. Keine Szenenänderung aus den Tests gespeichert.
+- Upload-Puffer und Präsentationssemaphoren sind pro Swapchain-Bild getrennt; die Engine führt weiterhin nur einen Szenenframe gleichzeitig aus. Formatwechsel benötigen einen Neustart. Live-DLL-Austausch während Play und Text außerhalb ASCII/Latin-1 sind nicht implementiert.
+- Nicht interaktiv geprüft: Mixed-DPI, Minimize/Restore, Fokusverlust mit gedrückter Taste sowie alle Varianten von Shift-Resize, Duplikation und Reparent.

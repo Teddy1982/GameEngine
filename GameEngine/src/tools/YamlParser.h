@@ -30,6 +30,7 @@ class YamlParser {
     SoundAssetMap getSoundAssets();
     AudioMixSettings getAudioMixSettings() const;
     std::vector<PointLight> getPointLights();
+    std::optional<game_ui::Document> getGameUI() const;
     bool isEmptySequence(const std::string& key) const;
 
     int getSelectedModelNum();

@@ -22,7 +22,7 @@ void BehaviorManager::setNodeActionCallback(instanceNodeActionCallback callbackF
 
 void BehaviorManager::update(float deltaTime) {
   for (auto& instance : mInstanceToBehaviorMap) {
-    instance.second.update(deltaTime);
+    if (auto owner = instance.first.lock(); owner && !owner->scriptInactive) instance.second.update(deltaTime);
   }
 }
 

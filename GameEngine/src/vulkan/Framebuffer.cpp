@@ -44,4 +44,6 @@ void Framebuffer::cleanup(VkRenderData &renderData) {
   for (auto &fb : renderData.rdFramebuffers) {
     vkDestroyFramebuffer(renderData.rdVkbDevice.device, fb, nullptr);
   }
+  renderData.rdFramebuffers.clear();
+  renderData.rdSceneFramebuffers.clear();
 }

@@ -1,0 +1,8 @@
+# Generated Visual Studio script projects and module outputs
+/*/GameScripts.sln
+/*/GameScripts.vcxproj*
+/*/.vs/
+/*/Build/Scripts/
+
+# Runtime save slots
+/*/Saves/

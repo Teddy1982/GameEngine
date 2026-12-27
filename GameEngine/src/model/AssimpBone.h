@@ -11,7 +11,7 @@ class AssimpBone {
     AssimpBone(unsigned int id, std::string name, glm::mat4 matrix);
 
     unsigned int getBoneId();
-    std::string getBoneName();
+    const std::string& getBoneName() const noexcept { return mNodeName; }
     glm::mat4 getOffsetMatrix();
 
   private:

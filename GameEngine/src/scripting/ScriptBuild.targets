@@ -1,0 +1,138 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- Shared by the IDE and the editor's MSBuild invocation. This is a build
+       identity, not an authenticity or trust check for native game code. -->
+  <UsingTask TaskName="GameEngineScriptBuild" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <Task>
+      <Code Type="Class" Language="cs"><![CDATA[
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using Microsoft.Build.Framework;
+using Microsoft.Build.Utilities;
+
+public sealed class GameEngineScriptBuild : Task {
+    public string Phase { get; set; }
+    public string Root { get; set; }
+    public string ConfigurationKey { get; set; }
+    public string Receipt { get; set; }
+    public string OutputPath { get; set; }
+    public string Inputs { get; set; }
+    public ITaskItem[] Sources { get; set; }
+    public string Sdk { get; set; }
+    public string Glm { get; set; }
+    public string CompilerIdentity { get; set; }
+    public string[] EffectiveSettings { get; set; }
+
+    private sealed class Lease : IDisposable {
+        public FileStream Stream;
+        public string[] Inputs;
+        public void Dispose() { Stream.Dispose(); }
+    }
+
+    private static string Fingerprint(string file) {
+        ulong value = 14695981039346656037UL;
+        byte[] buffer = new byte[16384];
+        using (var stream = File.OpenRead(file)) {
+            int count;
+            while ((count = stream.Read(buffer, 0, buffer.Length)) != 0)
+                for (int i = 0; i < count; ++i) value = unchecked((value ^ buffer[i]) * 1099511628211UL);
+        }
+        return value.ToString("x16", CultureInfo.InvariantCulture);
+    }
+
+    private string Full(string path) { return Path.GetFullPath(Path.Combine(Root, path)); }
+
+    private string[] Snapshot() {
+        var paths = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in (Inputs ?? "").Split(new [] {';'}, StringSplitOptions.RemoveEmptyEntries)) {
+            var full = Full(file);
+            if (File.Exists(full)) paths[full] = "input";
+        }
+        // Also remember the presence/content of candidate ancestor files. Adding a
+        // nearer Directory.Build.props/targets must invalidate an old receipt.
+        for (var dir = new DirectoryInfo(Root); dir != null; dir = dir.Parent) {
+            foreach (var name in new [] { "Directory.Build.props", "Directory.Build.targets" }) {
+                var path = Path.Combine(dir.FullName, name);
+                if (File.Exists(path)) paths[path] = "input";
+            }
+        }
+        foreach (var name in new [] { "ScriptBehaviour.h", "ScriptComponent.h", "ScriptModule.h", "ScriptModuleEntry.cpp",
+                                      "ScriptRegistry.h", "ScriptTypes.h", "ScriptApi.h", "ScriptBuild.targets" })
+            paths[Full(Path.Combine(Sdk, name))] = "input";
+        if (String.IsNullOrEmpty(Glm) || !File.Exists(Full(Path.Combine(Glm, "glm/glm.hpp"))))
+            throw new IOException("GLM headers missing. Set VULKAN_SDK, GAMEENGINE_GLM_INCLUDE or ScriptGlm in GameScripts.props.");
+        paths[Full(Path.Combine(Glm, "glm/glm.hpp"))] = "input";
+        foreach (var item in Sources ?? new ITaskItem[0]) paths[Full(item.ItemSpec)] = "source";
+        return paths.Select(entry => entry.Value + "|" + Fingerprint(entry.Key) + "|" + entry.Key).ToArray();
+    }
+
+    public override bool Execute() {
+        try {
+            var engine = (IBuildEngine4) BuildEngine;
+            var key = "GameEngine.ScriptLease:" + Root + "|" + ConfigurationKey;
+            var lease = engine.GetRegisteredTaskObject(key, RegisteredTaskObjectLifetime.Build) as Lease;
+            if (Phase == "finish") {
+                if (lease == null || lease.Inputs == null) throw new InvalidOperationException("Missing script build input snapshot.");
+                var now = Snapshot();
+                if (!lease.Inputs.SequenceEqual(now)) throw new IOException("Script inputs changed during the build. Build again.");
+                var output = Full(OutputPath);
+                var receipt = Full(Receipt);
+                var data = new List<string> { "GameEngineScripts/3", ConfigurationKey, Guid.NewGuid().ToString("N"),
+                    "output|" + Fingerprint(output) + "|" + output };
+                data.AddRange(now);
+                var pending = receipt + ".writing";
+                File.WriteAllLines(pending, data, new UTF8Encoding(false));
+                File.Move(pending, receipt);
+                return true;
+            }
+            if (lease == null) {
+                var lockPath = Full("Build/Scripts/build.lock");
+                Directory.CreateDirectory(Path.GetDirectoryName(lockPath));
+                lease = new Lease { Stream = File.Open(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None) };
+                try { engine.RegisterTaskObject(key, lease, RegisteredTaskObjectLifetime.Build, false); }
+                catch { lease.Dispose(); throw; }
+            }
+            var oldReceipt = Full(Receipt);
+            if (Directory.Exists(Path.GetDirectoryName(oldReceipt))) File.Delete(oldReceipt);
+            if (Phase == "begin") {
+                lease.Inputs = Snapshot();
+                // Force the C++ incremental scanner to notice time-preserving source/props edits.
+                var identity = Full(CompilerIdentity);
+                var stamp = identity + ".inputs";
+                var settings = lease.Inputs.Concat(EffectiveSettings ?? new string[0])
+                    .Select(v => Convert.ToBase64String(Encoding.UTF8.GetBytes(v))).ToArray();
+                if (!File.Exists(identity) || !File.Exists(stamp) || !File.ReadAllLines(stamp).SequenceEqual(settings)) {
+                    Directory.CreateDirectory(Path.GetDirectoryName(identity));
+                    File.WriteAllText(identity, "// GameEngine script build input identity\r\n");
+                    File.WriteAllLines(stamp, settings, new UTF8Encoding(false));
+                }
+            }
+            return true;
+        } catch (Exception error) {
+            Log.LogError("Game script build guard: " + error.Message);
+            return false;
+        }
+    }
+}
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="GameEngineScriptClean" BeforeTargets="Clean;CoreClean" Condition="'$(DesignTimeBuild)'!='true'">
+    <GameEngineScriptBuild Phase="clean" Root="$(ProjectDir)" ConfigurationKey="$(Configuration)|$(Platform)" Receipt="$(ScriptBuildReceipt)" />
+  </Target>
+  <Target Name="GameEngineScriptBegin" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)'!='true'">
+    <GameEngineScriptBuild Phase="begin" Root="$(ProjectDir)" ConfigurationKey="$(Configuration)|$(Platform)" Receipt="$(ScriptBuildReceipt)"
+        Sources="@(ClCompile);@(ClInclude)" Inputs="$(MSBuildAllProjects);$(MSBuildProjectFullPath);$(ProjectDir)GameScripts.props;$(DirectoryBuildPropsPath);$(DirectoryBuildTargetsPath)"
+        Sdk="$(GameEngineScriptSdk)" Glm="$(ScriptGlm)" CompilerIdentity="$(IntDir)ScriptBuildIdentity.h"
+        EffectiveSettings="$(VCToolsVersion);$(WindowsTargetPlatformVersion);$(IncludePath);$(LibraryPath);$(CL);$(_CL_);$(LINK);@(ClCompile-&gt;'%(PreprocessorDefinitions)|%(AdditionalIncludeDirectories)|%(AdditionalOptions)|%(RuntimeLibrary)')" />
+  </Target>
+  <Target Name="GameEngineScriptFinish" AfterTargets="Build" Condition="'$(DesignTimeBuild)'!='true'">
+    <GameEngineScriptBuild Phase="finish" Root="$(ProjectDir)" ConfigurationKey="$(Configuration)|$(Platform)" Receipt="$(ScriptBuildReceipt)" OutputPath="$(TargetPath)"
+        Sources="@(ClCompile);@(ClInclude)" Inputs="$(MSBuildAllProjects);$(MSBuildProjectFullPath);$(ProjectDir)GameScripts.props;$(DirectoryBuildPropsPath);$(DirectoryBuildTargetsPath)"
+        Sdk="$(GameEngineScriptSdk)" Glm="$(ScriptGlm)" />
+  </Target>
+</Project>

@@ -2,95 +2,65 @@
 
 #include "../tools/Logger.h"
 
+namespace {
+// Imported channels can contain a single key. Keep the existing per-channel
+// normalized lookup, but clamp interpolation to valid key pairs and include the endpoint.
+template<class Key, class Value, class Sample>
+void buildLookup(const Key* keys, unsigned count, int width, std::vector<glm::vec4>& result, Value fallback, Sample sample) {
+  result.clear();
+  result.reserve(width);
+  if (!keys || !count || !std::isfinite(keys[0].mTime) || !std::isfinite(keys[count - 1].mTime)) {
+    result.assign(width, fallback);
+    return;
+  }
+  const double end = std::max(0.0, keys[count - 1].mTime);
+  unsigned key = 0;
+  for (int i = 0; i < width; ++i) {
+    const double time = end * i / (width - 1);
+    while (key + 1 < count && keys[key + 1].mTime <= time) ++key;
+    const auto& a = keys[key];
+    const auto& b = keys[std::min(key + 1, count - 1)];
+    const double duration = b.mTime - a.mTime;
+    const float weight = std::isfinite(duration) && duration > 0 ?
+        static_cast<float>(std::clamp((time - a.mTime) / duration, 0.0, 1.0)) : 0;
+    result.push_back(sample(a.mValue, b.mValue, weight));
+  }
+}
+}
+
 void AssimpAnimChannel::loadChannelData(aiNodeAnim* nodeAnim, float maxClipDuration) {
   mNodeName = nodeAnim->mNodeName.C_Str();
   mNumTranslations = nodeAnim->mNumPositionKeys;
   mNumRotations = nodeAnim->mNumRotationKeys;
   mNumScalings = nodeAnim->mNumScalingKeys;
-  mPreState = nodeAnim->mPreState;
-  mPostState = nodeAnim->mPostState;
+  const float inverse = std::isfinite(maxClipDuration) && maxClipDuration > 0 ?
+      (LOOKUP_TABLE_WIDTH - 1) / maxClipDuration : 0;
+  mInvTranslateTimeScaleFactor = mInvScaleTimeScaleFactor = mInvRotateTimeScaleFactor = inverse;
+  const auto vector = [](const aiVector3D& a, const aiVector3D& b, float weight) {
+    return glm::vec4(glm::mix(glm::vec3(a.x, a.y, a.z), glm::vec3(b.x, b.y, b.z), weight), 1.0f);
+  };
+  buildLookup(nodeAnim->mPositionKeys, nodeAnim->mNumPositionKeys, LOOKUP_TABLE_WIDTH, mTranslations, glm::vec4(0, 0, 0, 1), vector);
+  buildLookup(nodeAnim->mScalingKeys, nodeAnim->mNumScalingKeys, LOOKUP_TABLE_WIDTH, mScalings, glm::vec4(1), vector);
+  buildLookup(nodeAnim->mRotationKeys, nodeAnim->mNumRotationKeys, LOOKUP_TABLE_WIDTH, mRotations, glm::vec4(0, 0, 0, 1),
+      [](const aiQuaternion& a, const aiQuaternion& b, float weight) {
+        const auto rotation = glm::normalize(glm::slerp(glm::quat(a.w, a.x, a.y, a.z), glm::quat(b.w, b.x, b.y, b.z), weight));
+        if (!std::isfinite(rotation.w)) return glm::vec4(0, 0, 0, 1);
+        return glm::vec4(rotation.x, rotation.y, rotation.z, rotation.w);
+      });
+}
 
-  mMinTranslateTime = static_cast<float>(nodeAnim->mPositionKeys[0].mTime);
-  mMaxTranslateTime = static_cast<float>(nodeAnim->mPositionKeys[mNumTranslations - 1].mTime);
-
-  Logger::log(1, "%s: - loading animation channel for node '%s', with %i translation keys, %i rotation keys, %i scaling keys (preState %i, postState %i, keys %f to %f)\n",
-              __FUNCTION__, mNodeName.c_str(), mNumTranslations, mNumRotations, mNumScalings, mPreState, mPostState, mMinTranslateTime, mMaxTranslateTime);
-
-  float translateScaleFactor = maxClipDuration / mMaxTranslateTime;
-  mTranslateTimeScaleFactor = maxClipDuration / static_cast<float>(LOOKUP_TABLE_WIDTH);
-  mInvTranslateTimeScaleFactor = 1.0f / mTranslateTimeScaleFactor;
-
-  int timeIndex = 0;
-  for (int i = 0; i < LOOKUP_TABLE_WIDTH; ++i) {
-    glm::vec4 currentTranslate = glm::vec4(nodeAnim->mPositionKeys[timeIndex].mValue.x, nodeAnim->mPositionKeys[timeIndex].mValue.y, nodeAnim->mPositionKeys[timeIndex].mValue.z, 1.0f);
-    glm::vec4 nextTranslate = glm::vec4(nodeAnim->mPositionKeys[timeIndex + 1].mValue.x, nodeAnim->mPositionKeys[timeIndex + 1].mValue.y, nodeAnim->mPositionKeys[timeIndex + 1].mValue.z, 1.0f);
-
-    float currentKey = static_cast<float>(nodeAnim->mPositionKeys[timeIndex].mTime);
-    float nextKey = static_cast<float>(nodeAnim->mPositionKeys[timeIndex + 1].mTime);
-    float currentTime = i * mTranslateTimeScaleFactor / translateScaleFactor;
-
-    mTranslations.emplace_back(glm::mix(currentTranslate, nextTranslate, (currentTime - currentKey) / (nextKey - currentKey)));
-
-    if (currentTime > nextKey) {
-      if (timeIndex < mNumTranslations - 1) {
-        ++timeIndex;
-      }
-    }
-  }
-
-  mMinScaleTime = static_cast<float>(nodeAnim->mScalingKeys[0].mTime);
-  mMaxScaleTime = static_cast<float>(nodeAnim->mScalingKeys[mNumScalings - 1].mTime);
-  float scalingScaleFactor = maxClipDuration / mMaxScaleTime;
-  mScaleTimeScaleFactor = maxClipDuration / static_cast<float>(LOOKUP_TABLE_WIDTH);
-  mInvScaleTimeScaleFactor = 1.0f / mScaleTimeScaleFactor;
-
-  timeIndex = 0;
-  for (int i = 0; i < LOOKUP_TABLE_WIDTH; ++i) {
-    glm::vec4 currentScale = glm::vec4(nodeAnim->mScalingKeys[timeIndex].mValue.x, nodeAnim->mScalingKeys[timeIndex].mValue.y, nodeAnim->mScalingKeys[timeIndex].mValue.z, 1.0f);
-    glm::vec4 nextScale = glm::vec4(nodeAnim->mScalingKeys[timeIndex + 1].mValue.x, nodeAnim->mScalingKeys[timeIndex + 1].mValue.y, nodeAnim->mScalingKeys[timeIndex + 1].mValue.z, 1.0f);
-
-    float currentKey = static_cast<float>(nodeAnim->mScalingKeys[timeIndex].mTime);
-    float nextKey = static_cast<float>(nodeAnim->mScalingKeys[timeIndex + 1].mTime);
-    float currentTime = i * mScaleTimeScaleFactor / scalingScaleFactor;
-
-    mScalings.emplace_back(glm::mix(currentScale, nextScale, (currentTime - currentKey) / (nextKey - currentKey)));
-
-    if (currentTime > nextKey) {
-      if (timeIndex < mNumScalings - 1) {
-        ++timeIndex;
-      }
-    }
-  }
-
-  mMinRotateTime = static_cast<float>(nodeAnim->mRotationKeys[0].mTime);
-  mMaxRotateTime = static_cast<float>(nodeAnim->mRotationKeys[mNumRotations - 1].mTime);
-  float rotateScaleFactor = maxClipDuration / mMaxRotateTime;
-  mRotateTimeScaleFactor = maxClipDuration / static_cast<float>(LOOKUP_TABLE_WIDTH);
-  mInvRotateTimeScaleFactor = 1.0f / mRotateTimeScaleFactor;
-
-  timeIndex = 0;
-  for (int i = 0; i < LOOKUP_TABLE_WIDTH; ++i) {
-    glm::quat currentRotate = glm::quat(nodeAnim->mRotationKeys[timeIndex].mValue.w, nodeAnim->mRotationKeys[timeIndex].mValue.x,
-                                        nodeAnim->mRotationKeys[timeIndex].mValue.y, nodeAnim->mRotationKeys[timeIndex].mValue.z);
-    glm::quat nextRotate = glm::quat(nodeAnim->mRotationKeys[timeIndex + 1].mValue.w, nodeAnim->mRotationKeys[timeIndex + 1].mValue.x,
-                                     nodeAnim->mRotationKeys[timeIndex + 1].mValue.y, nodeAnim->mRotationKeys[timeIndex + 1].mValue.z);
-
-    float currentKey = static_cast<float>(nodeAnim->mRotationKeys[timeIndex].mTime);
-    float nextKey = static_cast<float>(nodeAnim->mRotationKeys[timeIndex + 1].mTime);
-    float currentTime = i * mRotateTimeScaleFactor / rotateScaleFactor;
-
-    /* roiations are interpolated via SLERP */
-    glm::quat rotation = glm::normalize(glm::slerp(currentRotate, nextRotate, (currentTime - currentKey) / (nextKey - currentKey)));
-
-    /* we store the quaternion as glm::vec4 for the transport to the shader */
-    mRotations.emplace_back(rotation.x, rotation.y, rotation.z, rotation.w);
-
-    if (currentTime > nextKey) {
-      if (timeIndex < mNumRotations - 1) {
-        ++timeIndex;
-      }
-    }
-  }
+AssimpAnimChannel::Pose AssimpAnimChannel::sampleLookup(float timestamp) const {
+  const auto lookup = [timestamp](const std::vector<glm::vec4>& row, float inverse, glm::vec4 fallback) {
+    // Row metadata is not part of the CPU vector. Clamp before the cast to avoid overflow.
+    if (row.empty() || !std::isfinite(inverse) || inverse < 0) return fallback;
+    const auto index = static_cast<std::size_t>(std::clamp(timestamp * inverse, 0.0f, static_cast<float>(row.size() - 1)));
+    return row[index];
+  };
+  if (!std::isfinite(timestamp) || timestamp < 0) return {};
+  const auto rotation = lookup(mRotations, mInvRotateTimeScaleFactor, {0, 0, 0, 1});
+  return {glm::vec3(lookup(mTranslations, mInvTranslateTimeScaleFactor, {0, 0, 0, 1})),
+      glm::quat(rotation.w, rotation.x, rotation.y, rotation.z),
+      glm::vec3(lookup(mScalings, mInvScaleTimeScaleFactor, glm::vec4(1)))};
 }
 
 std::string AssimpAnimChannel::getTargetNodeName() {

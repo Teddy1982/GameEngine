@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 
 #include "Camera.h"
@@ -25,7 +26,7 @@ void Camera::updateCamera(VkRenderData& renderData, float deltaTime) {
   const auto followTarget = getActiveFollowTarget();
   /* default handling is free camera if nothing has been locked  */
   if (mCamSettings.csCamType == cameraType::thirdPerson_editMode || !followTarget) {
-    updateCameraView(renderData, deltaTime);
+    refreshViewDirection();
     updateCameraPosition(renderData, deltaTime);
     return;
   }
@@ -37,23 +38,18 @@ void Camera::updateCamera(VkRenderData& renderData, float deltaTime) {
         mCamSettings.csWorldPosition = mFirstPersonBoneMatrix[3];
 
         if (mCamSettings.csFirstPersonLockView) {
-          /* get elevation */
-          glm::vec3 elevationVector = glm::mat3(mFirstPersonBoneMatrix) * mSideVector;
-          mCamSettings.csViewElevation = glm::degrees(std::atan2(glm::length(glm::cross(elevationVector, mWorldUpVector)),
-            glm::dot(elevationVector, -mWorldUpVector))) - 90.0f;
-
-          /* get azimuth */
-          glm::vec3 azimuthVector = glm::mat3(mFirstPersonBoneMatrix) * mSideVector;
-          /* we are only interested in the rotation angle around the vertical axis */
-          azimuthVector.y = 0.0f;
-          mCamSettings.csViewAzimuth = glm::degrees(std::acos(glm::dot(glm::normalize(azimuthVector), -mSideVector)));
-          /* support full 360 degree for Azimuth */
-          if (azimuthVector.x < 0.0f) {
-            mCamSettings.csViewAzimuth = 360.0f - mCamSettings.csViewAzimuth;
+          const glm::vec3 direction = glm::mat3(mFirstPersonBoneMatrix) * mSideVector;
+          const float horizontal = glm::length(glm::vec2(direction.x, direction.z));
+          if (horizontal > 1e-5f || std::abs(direction.y) > 1e-5f) {
+            mCamSettings.csViewElevation = std::clamp(glm::degrees(std::atan2(direction.y, horizontal)), -89.0f, 89.0f);
+            if (horizontal > 1e-5f) {
+              mCamSettings.csViewAzimuth = glm::degrees(std::atan2(direction.x, -direction.z));
+              if (mCamSettings.csViewAzimuth < 0) mCamSettings.csViewAzimuth += 360.0f;
+            }
           }
         }
 
-        updateCameraView(renderData, deltaTime);
+        refreshViewDirection();
       }
       break;
     case cameraType::thirdPerson:
@@ -63,7 +59,8 @@ void Camera::updateCamera(VkRenderData& renderData, float deltaTime) {
         // Blickziel folgt der Position der Person.
         const glm::vec3 target =
             settings.isWorldPosition +
-            glm::vec3(0.0f, mCamSettings.csThirdPersonHeightOffset, 0.0f);
+            (mCamSettings.csUseRuntimeCameraOffsets ? mCamSettings.csRuntimeThirdPersonOffset :
+                glm::vec3(0.0f, mCamSettings.csThirdPersonHeightOffset, 0.0f));
 
         const float yaw = glm::radians(mCamSettings.csViewAzimuth);
         const float pitch = glm::radians(mCamSettings.csViewElevation);
@@ -86,19 +83,20 @@ void Camera::updateCamera(VkRenderData& renderData, float deltaTime) {
       break;
     case cameraType::stationaryFollowing:
       {
-        glm::vec3 viewDirection = followTarget->getWorldPosition() - mCamSettings.csWorldPosition + glm::vec3(0.0f, mCamSettings.csFollowCamHeightOffset, 0.0f);
+        const glm::vec3 viewDirection = followTarget->getWorldPosition() - mCamSettings.csWorldPosition +
+            (mCamSettings.csUseRuntimeCameraOffsets ? mCamSettings.csRuntimeStationaryOffset :
+                glm::vec3(0.0f, mCamSettings.csFollowCamHeightOffset, 0.0f));
 
-        mCamSettings.csViewElevation = 90.0f - glm::degrees(std::acos(glm::dot(glm::normalize(viewDirection), mWorldUpVector)));
-
-        /* map to 'y = 0' to avoid elevation angle taking over for the largest angle */
-        float rotateAngle = glm::degrees(std::acos(glm::dot(glm::normalize(glm::vec3(viewDirection.x, 0.0f, viewDirection.z)), glm::vec3(0.0f, 0.0f, -1.0f))));
-        /* support full 360 degree for Azimuth */
-        if (viewDirection.x < 0.0f) {
-          rotateAngle = 360.0f - rotateAngle;
+        const float horizontal = glm::length(glm::vec2(viewDirection.x, viewDirection.z));
+        if (horizontal > 1e-5f || std::abs(viewDirection.y) > 1e-5f) {
+          mCamSettings.csViewElevation = std::clamp(glm::degrees(std::atan2(viewDirection.y, horizontal)), -89.0f, 89.0f);
+          if (horizontal > 1e-5f) {
+            mCamSettings.csViewAzimuth = glm::degrees(std::atan2(viewDirection.x, -viewDirection.z));
+            if (mCamSettings.csViewAzimuth < 0) mCamSettings.csViewAzimuth += 360.0f;
+          }
         }
-        mCamSettings.csViewAzimuth = rotateAngle;
 
-        updateCameraView(renderData, deltaTime);
+        refreshViewDirection();
       }
       break;
     default:
@@ -107,7 +105,7 @@ void Camera::updateCamera(VkRenderData& renderData, float deltaTime) {
   }
 }
 
-void Camera::updateCameraView(VkRenderData& renderData, const float deltaTime) {
+void Camera::refreshViewDirection() {
   float azimRad = glm::radians(mCamSettings.csViewAzimuth);
   float elevRad = glm::radians(mCamSettings.csViewElevation);
 

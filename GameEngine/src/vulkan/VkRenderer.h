@@ -1,5 +1,8 @@
 /* Vulkan renderer */
 #pragma once
+#include <bitset>
+
+#include <list>
 
 #include <vector>
 #include <string>
@@ -8,6 +11,7 @@
 #include <map>
 #include <chrono>
 #include <random>
+#include <filesystem>
 
 #include <glm/glm.hpp>
 
@@ -32,6 +36,9 @@
 #include "../model/AssimpModel.h"
 #include "../model/AssimpInstance.h"
 #include "../model/PhysXWorld.h"
+#include "../tools/PlayCameras.h"
+#include "../scripting/ScriptRuntime.h"
+#include "../scripting/ProjectScripts.h"
 #include "../model/PhysXBoundaryModel.h"
 #include "../octree/Octree.h"
 #include "../octree/BoundingBox3D.h"
@@ -43,9 +50,11 @@
 #include "../model/AssimpLevel.h"
 #include "../tools/IKSolver.h"
 #include "../tools/PathFinder.h"
+#include "../tools/GroundNavigation.h"
 #include "../model/SkyboxModel.h"
 
 #include "VkRenderData.h"
+#include "GameUIRenderer.h"
 #include "ModelInstanceCamData.h"
 
 #include "Callbacks.h"
@@ -58,7 +67,9 @@ class VkRenderer {
     std::optional<PhysXHitZoneHit> raycastHitZones(const glm::vec3& origin, const glm::vec3& direction,
                                                   float distance, const AssimpInstance* ignore = nullptr) const;
     VkRenderer(GLFWwindow *window);
+    ~VkRenderer();
     void attachAudio(AudioManager& audio);
+    bool launchGame(std::string config);
 
     bool init(unsigned int width, unsigned int height);
     void setSize(unsigned int width, unsigned int height);
@@ -66,9 +77,11 @@ class VkRenderer {
     bool draw(float deltaTime);
 
     void handleKeyEvents(int key, int scancode, int action, int mods);
+    void handleCharacter(char32_t codepoint);
     void handleMouseButtonEvents(int button, int action, int mods);
     void handleMousePositionEvents(double xPos, double yPos);
     void handleMouseWheelEvents(double xOffset, double yOffset);
+    void handleWindowFocus(bool focused);
 
     void addNullModelAndInstance();
     void removeAllModelsAndInstances();
@@ -79,7 +92,7 @@ class VkRenderer {
     void addExistingModel(std::shared_ptr<AssimpModel> model, int indexPos);
     void deleteModel(std::string modelFileName, bool withUnd = true);
 
-    std::shared_ptr<AssimpInstance> addInstance(std::shared_ptr<AssimpModel> model, bool withUndo = true);
+    std::shared_ptr<AssimpInstance> addInstance(std::shared_ptr<AssimpModel> model, bool withUndo = true, std::string_view sceneObjectId = {});
     void addExistingInstance(std::shared_ptr<AssimpInstance> instance, int indexPos, int indexPerModelPos);
     void addInstances(std::shared_ptr<AssimpModel> model, int numInstances);
     void deleteInstance(std::shared_ptr<AssimpInstance> instance, bool withUndo = true);
@@ -116,6 +129,102 @@ class VkRenderer {
 
   private:
     PhysXWorld mPhysX;
+    PlayCameras mPlayCameras;
+    std::shared_ptr<Camera> activeRenderCamera() const;
+    scripting::ProjectScripts mProjectScripts{std::filesystem::current_path()};
+    std::vector<std::shared_ptr<AssimpInstance>> mPlayEntryInstances;
+    decltype(ModelInstanceCamData::micAssimpInstancesPerModel) mPlayEntryPerModel;
+    std::map<const void*, std::shared_ptr<AssimpInstance>> mScriptHiddenInstances;
+    int mPlayEntrySelection = 0;
+    TimeOfDayLightParameters mPlayEntryLighting{};
+    std::shared_ptr<BehaviorManager> mPlayBehaviors;
+    BehaviorManager& activeBehaviors();
+    scripting::ScriptInputState mScriptInput;
+    glm::vec2 mPreviousScriptMouse{0.0f};
+    bool mHaveScriptMouse = false;
+    scripting::InputActions mInputActions;
+    std::vector<scripting::DigitalInputChange> mActionChanges;
+    glm::vec2 mActionScroll{0};
+    bool scriptActionsEnabled() const;
+    bool isScriptActionKey(int key) const;
+    void recordActionChange(scripting::InputDevice device, int code, int action);
+    scripting::ScriptWorld makeScriptWorld();
+    struct ResolvedPrefab { std::shared_ptr<AssimpModel> model; InstanceSettings settings; };
+    struct PlayPrefabTree {
+      std::vector<ResolvedPrefab> nodes;
+      std::vector<std::optional<std::size_t>> parents;
+    };
+    std::optional<scripting::PreparedScriptPrefab> preparePlayPrefabGroup(PlayPrefabTree group);
+    using PlayPrefabFactory = std::function<std::optional<scripting::PreparedScriptPrefab>(std::string_view,
+        std::optional<glm::vec3>, std::optional<glm::vec3>)>;
+    PlayPrefabFactory capturePlayPrefabs();
+    struct SceneCamera { CameraSettings settings; std::size_t target = 0; }; // 1-based object index
+    struct PlayLevelSet;
+    struct SceneSnapshot {
+      std::shared_ptr<const PlayLevelSet> levels; // Null retains the editor's existing level data.
+      std::vector<ResolvedPrefab> objects;
+      std::vector<SceneCamera> cameras;
+      game_ui::Document ui;
+      std::shared_ptr<const SoundAssetMap> soundAssets;
+      int controlled = 0, selectedCamera = 0;
+    };
+    game_ui::Document mPlayGameUI;
+    GameUIRenderer mGameUIRenderer;
+    game_ui::Pointer mGameUIPointer;
+    game_ui::Focus mGameUIFocus;
+    game_ui::DropdownState mGameUIDropdown;
+    bool openGameUIDropdown(std::string_view id);
+    std::bitset<GLFW_KEY_LAST + 1> mGameUICapturedKeys;
+    game_ui::Rect mGameUIPointerViewport;
+    std::vector<game_ui::Element> mGameUIPointerLayout;
+    unsigned mGameUICapturedButtons = 0;
+    bool mGameUICursor = false, mStandaloneGame = false;
+    void cancelGameUIPointer();
+    bool gameUIMouseAvailable() const;
+    bool gameUIBlocksScroll(double horizontalSteps, double verticalSteps);
+    void updateGameUIPointer(VkRect2D, bool playing);
+    void applyGameUIScrollDrag(const game_ui::PointerResult&);
+    bool gameUIMouseButton(int, int);
+    bool gameUIKey(int key, int action, int mods);
+    std::string_view focusedGameUITextInput() const;
+    bool activateGameUIFocus(std::optional<bool> sliderIncrease);
+    void routeGameUIGamepads(scripting::InputDevices&);
+    std::array<game_ui::PadCapture, scripting::MaxGamepads> mGameUIPads;
+    bool gameUIOwnsKey(int key) const;
+    glm::vec2 gameUIPixel(double x, double y) const;
+    std::map<std::string, SceneSnapshot, std::less<>> mScriptScenes;
+    using ResidentModelAssets = std::map<std::string, std::shared_ptr<AssimpModel>, std::less<>>;
+    ResidentModelAssets residentModelAssets(const std::filesystem::path& project);
+    std::shared_ptr<const PlayLevelSet> preparePlayLevelSet(const decltype(ModelInstanceCamData::micLevels)& levels, bool entry);
+    void restorePlayLevels();
+    void retireImportedPlayLevels();
+    void releaseRetiredPlayLevels();
+    std::list<std::shared_ptr<AssimpLevel>> mImportedPlayLevels, mRetiredPlayLevels;
+    void captureScriptScenes();
+    std::optional<scripting::PreparedScriptScene> prepareScriptScene(std::string_view name);
+    scripting::ScriptScenePreparation beginScriptScenePreparation(std::string_view name);
+    std::optional<ResolvedPrefab> resolvePrefab(std::string_view reference, const std::filesystem::path& project, bool loadMissingModel = false);
+    bool createPrefab(const std::shared_ptr<AssimpInstance>& instance, std::string_view name, std::string_view reference, bool includeChildren);
+    bool instantiateEditorPrefab(std::string_view reference, std::optional<glm::vec3> position);
+    struct EditorPrefabRequest {
+      std::string reference;
+      std::uint64_t projectRevision, sceneRevision;
+      std::optional<glm::vec3> position; // Set for viewport drops (resident-model-only).
+    };
+    std::optional<EditorPrefabRequest> mEditorPrefabRequest;
+    struct EditorPrefabLinkRequest {
+      std::weak_ptr<AssimpInstance> instance;
+      ModelInstanceCamData::PrefabLinkEdit edit;
+      PrefabInstanceLink link;
+      std::uint64_t projectRevision, sceneRevision;
+    };
+    std::optional<EditorPrefabLinkRequest> mEditorPrefabLinkRequest;
+    void flushEditorPrefabLinkEdit();
+    std::optional<InstanceSettings> prefabAssetSettings(AssimpInstance& instance);
+    void sampleScriptInput();
+    scripting::ScriptRuntime mScriptRuntime; // Destroyed before the project DLL.
+    bool mFirstPlayFrame = false;
+    bool mPlayAfterScriptBuild = false;
     VkRenderData mRenderData{};
     ModelInstanceCamData mModelInstCamData{};
 
@@ -151,9 +260,9 @@ class VkRenderer {
     VkShaderStorageBufferData mShaderModelRootMatrixBuffer{};
     std::vector<glm::mat4> mWorldPosMatrices{};
 
-    /* color hightlight for selection etc */
-    std::vector<glm::vec2> mSelectedInstance{};
-    VkShaderStorageBufferData mSelectedInstanceBuffer{};
+    // Per-instance visual data shared by static, skinned and morph draws.
+    std::vector<AssimpInstanceAppearance> mInstanceAppearance{};
+    VkShaderStorageBufferData mInstanceAppearanceBuffer{};
 
     /* for animated models */
     VkShaderStorageBufferData mShaderBoneMatrixBuffer{};
@@ -198,19 +307,19 @@ class VkRenderer {
     bool mMouseMove = false;
     bool mMouseMoveVertical = false;
     int mMouseMoveVerticalShiftKey = 0;
-    InstanceSettings mSavedInstanceSettings{};
+    void finishEditorPoseEdit();
 
     void handleMovementKeys(float deltaTime);
     void updateTriangleCount();
     void updateLevelTriangleCount();
     void assignInstanceIndices();
 
-    /* identity matrices for view and perspective, zero matrix for light and fog  */
-    VkUploadMatrices mMatrices{ glm::mat4(1.0f), glm::mat4(1.0f), glm::mat4(0.0f) };
+    /* identity matrices for view and perspective, zero-initialized lighting  */
+    VkUploadMatrices mMatrices{ glm::mat4(1.0f), glm::mat4(1.0f), {} };
 
     std::string mOrigWindowTitle;
     void setModeInWindowTitle();
-    void setAppMode(appMode newMode);
+    void setAppMode(appMode newMode, bool scriptsReady = false);
 
     void toggleFullscreen();
     void checkMouseEnable();
@@ -259,6 +368,15 @@ class VkRenderer {
     void drawAABBs(std::vector<std::shared_ptr<AssimpInstance>> instances, glm::vec4 aabbColor);
     void drawPhysXColliderPreview();
     void drawAudioPreview();
+    bool initScriptDebugBuffer();
+    bool initScriptDebugPipelines(const std::string& vertex, const std::string& fragment);
+    void drawScriptDebug(const scripting::ScriptDebugDraw::Batch& batch);
+    void drawScriptDebugLabels(const scripting::ScriptDebugDraw::Batch& batch, VkRect2D viewport);
+    void cleanupScriptDebug();
+    VkBuffer mScriptDebugBuffer = VK_NULL_HANDLE;
+    VmaAllocation mScriptDebugAllocation = nullptr;
+    VkLineVertex* mScriptDebugMapped = nullptr;
+    VkPipeline mScriptDebugDepthPipeline = VK_NULL_HANDLE, mScriptDebugOverlayPipeline = VK_NULL_HANDLE;
     void appendAudioSurfacePreview(VkLineMesh& mesh);
     const AudioSurface* audioSurfaceAt(int face) const;
     struct AudioFaceRange {
@@ -267,6 +385,18 @@ class VkRenderer {
       std::string material;
     };
     std::vector<AudioFaceRange> mAudioFaceMaterials;
+    struct PlayLevelSet {
+      decltype(ModelInstanceCamData::micLevels) levels;
+      std::shared_ptr<const PhysXWorld::PreparedLevel> physics;
+      std::shared_ptr<const navigation::GroundNavigation> navigation;
+      std::shared_ptr<BoundingBox3D> bounds;
+      std::shared_ptr<Octree> octree;
+      std::shared_ptr<VkLineMesh> minimap;
+      std::vector<AudioFaceRange> audioFaces;
+      bool entry = false;
+    };
+    std::shared_ptr<const PlayLevelSet> mActivePlayLevels;
+    decltype(ModelInstanceCamData::micLevels) mPlayEntryLevels;
     VkVertexBufferData mAudioPreviewBuffer{};
     void drawPhysXContactTriangles();
     std::shared_ptr<AssimpInstance> resolveMovementInstance() const;
@@ -322,6 +452,7 @@ class VkRenderer {
     VkShaderStorageBufferData mIKTRSMatrixBuffer{};
 
     PathFinder mPathFinder{};
+    std::shared_ptr<const navigation::GroundNavigation> mScriptNavigation;
     void generateGroundTriangleData();
     std::shared_ptr<VkLineMesh> mLevelGroundNeighborsMesh = nullptr;
     std::shared_ptr<VkLineMesh> mInstancePathMesh = nullptr;

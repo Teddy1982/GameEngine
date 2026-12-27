@@ -32,7 +32,10 @@ enum class undoRedoObjectType : uint8_t {
   selectInstance,
   changeCamera,
   addCamera,
-  deleteCamera
+  deleteCamera,
+  changeSubtreePose,
+  changeGameUI,
+  changeInstanceGroup
 };
 
 enum class cameraType : uint8_t {

@@ -20,15 +20,14 @@ bool Window::init(int width, int height, std::string title) {
   mWindowTitle = title;
   mWindow = glfwCreateWindow(width, height, title.c_str(), nullptr, nullptr);
   
-  glfwMaximizeWindow(mWindow);
-  glfwGetFramebufferSize(mWindow, &width, &height);
-
   if (!mWindow) {
     glfwTerminate();
     Logger::log(1, "%s error: Could not create window\n", __FUNCTION__);
     return false;
   }
 
+  glfwMaximizeWindow(mWindow);
+  glfwGetFramebufferSize(mWindow, &width, &height);
   mRenderer = std::make_unique<VkRenderer>(mWindow);
 
   /* allow to set window title in renderer */
@@ -37,7 +36,7 @@ bool Window::init(int width, int height, std::string title) {
   rendererMICData.micSetWindowTitleFunction = [this](std::string windowTitle) { setWindowTitle(windowTitle); };
 
   glfwSetWindowUserPointer(mWindow, mRenderer.get());
-  glfwSetWindowSizeCallback(mWindow, [](GLFWwindow *win, int width, int height) {
+  glfwSetFramebufferSizeCallback(mWindow, [](GLFWwindow *win, int width, int height) {
       auto renderer = static_cast<VkRenderer*>(glfwGetWindowUserPointer(win));
       renderer->setSize(width, height);
     }
@@ -46,6 +45,12 @@ bool Window::init(int width, int height, std::string title) {
   glfwSetKeyCallback(mWindow, [](GLFWwindow* win, int key, int scancode, int action, int mods) {
       auto renderer = static_cast<VkRenderer*>(glfwGetWindowUserPointer(win));
       renderer->handleKeyEvents(key, scancode, action, mods);
+    }
+  );
+
+  glfwSetCharCallback(mWindow, [](GLFWwindow* win, unsigned int codepoint) {
+      auto renderer = static_cast<VkRenderer*>(glfwGetWindowUserPointer(win));
+      renderer->handleCharacter(static_cast<char32_t>(codepoint));
     }
   );
 
@@ -66,6 +71,11 @@ bool Window::init(int width, int height, std::string title) {
     renderer->handleMouseWheelEvents(xOffset, yOffset);
     }
   );
+
+  glfwSetWindowFocusCallback(mWindow, [](GLFWwindow *win, int focused) {
+    auto renderer = static_cast<VkRenderer*>(glfwGetWindowUserPointer(win));
+    renderer->handleWindowFocus(focused == GLFW_TRUE);
+  });
 
   glfwSetWindowCloseCallback(mWindow, [](GLFWwindow *win) {
       auto renderer = static_cast<VkRenderer*>(glfwGetWindowUserPointer(win));
@@ -116,6 +126,8 @@ bool Window::init(int width, int height, std::string title) {
   Logger::log(1, "%s: Window with Vulkan successfully initialized\n", __FUNCTION__);
   return true;
 }
+
+bool Window::launchGame(std::string config) { return mRenderer->launchGame(std::move(config)); }
 
 void Window::mainLoop() {
   /* force VSYNC */

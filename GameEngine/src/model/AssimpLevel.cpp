@@ -11,7 +11,8 @@
 #include "../tools/Tools.h"
 #include "../tools/Logger.h"
 
-bool AssimpLevel::loadLevel(VkRenderData &renderData, std::string levelFilename, unsigned int extraImportFlags) {
+bool AssimpLevel::loadLevel(VkRenderData &renderData, std::string levelFilename, unsigned int extraImportFlags,
+    bool boundedPlayImport) {
   Logger::log(1, "%s: loading level from file '%s'\n", __FUNCTION__, levelFilename.c_str());
 
   Assimp::Importer importer;
@@ -25,12 +26,14 @@ bool AssimpLevel::loadLevel(VkRenderData &renderData, std::string levelFilename,
   }
 
   unsigned int numMeshes = scene->mNumMeshes;
+  if (boundedPlayImport && (!numMeshes || numMeshes > 512 || scene->mNumTextures > 128)) return false;
   Logger::log(1, "%s: found %i mesh%s\n", __FUNCTION__, numMeshes, numMeshes == 1 ? "" : "es");
 
   for (unsigned int i = 0; i < numMeshes; ++i) {
     unsigned int numVertices = scene->mMeshes[i]->mNumVertices;
     unsigned int numFaces = scene->mMeshes[i]->mNumFaces;
 
+    if (boundedPlayImport && (numVertices > 500000u - mVertexCount || numFaces > 500000u - mTriangleCount)) return false;
     mVertexCount += numVertices;
     mTriangleCount += numFaces;
 
@@ -39,6 +42,27 @@ bool AssimpLevel::loadLevel(VkRenderData &renderData, std::string levelFilename,
   Logger::log(1, "%s: model contains %i vertices and %i faces\n", __FUNCTION__, mVertexCount, mTriangleCount);
 
   aiNode* rootNode = scene->mRootNode;
+  if (boundedPlayImport) {
+    // Count mesh references too: Assimp nodes can reuse the same mesh many times.
+    std::vector<std::pair<const aiNode*, unsigned>> nodes{{rootNode, 0}};
+    std::size_t refs = 0, vertices = 0, triangles = 0;
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+      const auto [node, depth] = nodes[i];
+      if (node->mNumChildren > 4096 - nodes.size() || (depth == 64 && node->mNumChildren) ||
+          node->mNumMeshes > 512 - refs) return false;
+      refs += node->mNumMeshes;
+      for (unsigned j = 0; j < node->mNumMeshes; ++j) {
+        if (node->mMeshes[j] >= numMeshes) return false;
+        const auto* mesh = scene->mMeshes[node->mMeshes[j]];
+        if (!mesh->mNumVertices || !mesh->mNumFaces || mesh->mNumVertices > 500000 - vertices ||
+            mesh->mNumFaces > 500000 - triangles) return false;
+        vertices += mesh->mNumVertices;
+        triangles += mesh->mNumFaces;
+      }
+      for (unsigned j = 0; j < node->mNumChildren; ++j) nodes.emplace_back(node->mChildren[j], depth + 1);
+    }
+    if (!refs) return false;
+  }
 
   if (scene->HasTextures()) {
     unsigned int numTextures = scene->mNumTextures;
@@ -52,6 +76,7 @@ bool AssimpLevel::loadLevel(VkRenderData &renderData, std::string levelFilename,
 
       VkTextureData newTex{};
       if (!Texture::loadTexture(renderData, newTex, texName, data, width, height)) {
+        Texture::cleanup(renderData, newTex);
         return false;
       }
 
@@ -98,15 +123,13 @@ bool AssimpLevel::loadLevel(VkRenderData &renderData, std::string levelFilename,
 
   /* create vertex buffers for the meshes */
   for (const auto& mesh : mLevelMeshes) {
-    VkVertexBufferData vertexBuffer;
-    VertexBuffer::init(renderData, vertexBuffer, mesh.vertices.size() * sizeof(VkVertex));
-    VertexBuffer::uploadData(renderData, vertexBuffer, mesh);
-    mVertexBuffers.emplace_back(vertexBuffer);
+    auto& vertexBuffer = mVertexBuffers.emplace_back();
+    if (!VertexBuffer::init(renderData, vertexBuffer, mesh.vertices.size() * sizeof(VkVertex)) ||
+        !VertexBuffer::uploadData(renderData, vertexBuffer, mesh)) return false;
 
-    VkIndexBufferData indexBuffer;
-    IndexBuffer::init(renderData, indexBuffer, mesh.indices.size() * sizeof(uint32_t));
-    IndexBuffer::uploadData(renderData, indexBuffer, mesh);
-    mIndexBuffers.emplace_back(indexBuffer);
+    auto& indexBuffer = mIndexBuffers.emplace_back();
+    if (!IndexBuffer::init(renderData, indexBuffer, mesh.indices.size() * sizeof(uint32_t)) ||
+        !IndexBuffer::uploadData(renderData, indexBuffer, mesh)) return false;
   }
 
   mLevelSettings.lsLevelFilenamePath = levelFilename;
@@ -221,10 +244,10 @@ unsigned int AssimpLevel::getTriangleCount() {
 
 void AssimpLevel::cleanup(VkRenderData &renderData) {
   for (auto buffer : mVertexBuffers) {
-    VertexBuffer::cleanup(renderData, buffer);
+    if (buffer.buffer || buffer.stagingBuffer) VertexBuffer::cleanup(renderData, buffer);
   }
   for (auto buffer : mIndexBuffers) {
-    IndexBuffer::cleanup(renderData, buffer);
+    if (buffer.buffer || buffer.stagingBuffer) IndexBuffer::cleanup(renderData, buffer);
   }
 
   for (auto& tex : mTextures) {
@@ -232,6 +255,9 @@ void AssimpLevel::cleanup(VkRenderData &renderData) {
   }
 
   Texture::cleanup(renderData, mPlaceholderTexture);
+  mVertexBuffers.clear();
+  mIndexBuffers.clear();
+  mTextures.clear();
 }
 
 glm::mat4 AssimpLevel::getWorldTransformMatrix() {

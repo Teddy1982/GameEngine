@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <vector>
 #include <memory>
+#include <span>
 #include <unordered_map>
 
 #include <glm/glm.hpp>
@@ -21,6 +22,7 @@
 #include "../tools/AABB.h"
 
 #include "../vulkan/VkRenderData.h"
+#include "../vulkan/InstanceDrawRange.h"
 
 class AssimpModel {
   public:
@@ -28,9 +30,9 @@ class AssimpModel {
     glm::mat4 getRootTranformationMatrix();
 
     void draw(VkRenderData &renderData, bool selectionModeActive);
-    void drawInstanced(VkRenderData &renderData, uint32_t instanceCount, bool selectionModeActive);
-    void drawInstancedNoMorphAnims(VkRenderData &renderData, uint32_t instanceCount, bool selectionModeActive);
-    void drawInstancedMorphAnims(VkRenderData &renderData, uint32_t instanceCount, bool selectionModeActive);
+    void drawInstanced(VkRenderData &renderData, std::span<const InstanceDrawRange> ranges, bool selectionModeActive);
+    void drawInstancedNoMorphAnims(VkRenderData &renderData, std::span<const InstanceDrawRange> ranges, bool selectionModeActive);
+    void drawInstancedMorphAnims(VkRenderData &renderData, std::span<const InstanceDrawRange> ranges, bool selectionModeActive);
     unsigned int getTriangleCount();
 
     std::string getModelFileName();
@@ -50,7 +52,7 @@ class AssimpModel {
     VkShaderStorageBufferData& getBoneParentBuffer();
     VkShaderStorageBufferData& getAnimLookupBuffer();
 
-    std::vector<int32_t> getBoneParentIndexList();
+    const std::vector<int32_t>& getBoneParentIndexList() const noexcept { return mBoneParentIndexList; }
 
     void setModelSettings(ModelSettings settings);
     ModelSettings& getModelSettings();
@@ -89,10 +91,11 @@ class AssimpModel {
     void cleanup(VkRenderData &renderData);
 
 private:
+    friend struct HeadlessAnimationFixture;
 
     void processNode(VkRenderData &renderData, std::shared_ptr<AssimpNode> node, aiNode* aNode, const aiScene* scene, std::string assetDirectory);
     void createNodeList(std::shared_ptr<AssimpNode> node, std::shared_ptr<AssimpNode> newNode, std::vector<std::shared_ptr<AssimpNode>> &list);
-    void drawInstanced(VkRenderData &renderData, int bufferIndex, uint32_t instanceCount, bool selectionModeActive, bool drawMorphMeshes);
+    void drawInstanced(VkRenderData &renderData, int bufferIndex, std::span<const InstanceDrawRange> ranges, bool selectionModeActive, bool drawMorphMeshes);
 
     bool createDescriptorSet(VkRenderData &renderData);
 

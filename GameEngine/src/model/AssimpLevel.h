@@ -23,7 +23,8 @@
 
 class AssimpLevel {
   public:
-    bool loadLevel(VkRenderData &renderData, std::string levelFilename, unsigned int extraImportFlags = 0);
+    bool loadLevel(VkRenderData &renderData, std::string levelFilename, unsigned int extraImportFlags = 0,
+        bool boundedPlayImport = false);
 
     void draw(VkRenderData &renderData);
     unsigned int getTriangleCount();

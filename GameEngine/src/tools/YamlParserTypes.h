@@ -5,12 +5,14 @@
 #include <glm/glm.hpp>
 
 #include "../model/InstanceSettings.h"
+#include "../scripting/ScriptSerialization.h"
 #include "../model/ModelSettings.h"
 #include "CameraSettings.h"
 #include "../model/BehaviorData.h"
 #include "../model/LevelSettings.h"
 #include "../vulkan/Enums.h"
 #include "Logger.h"
+#include "SceneObjectIds.h"
 
 namespace YAML {
   /* support GLM types */
@@ -271,6 +273,38 @@ namespace YAML {
   };
 
   template<>
+  struct convert<GameplayAnimationMarker> {
+    static Node encode(const GameplayAnimationMarker& rhs) {
+      Node n;
+      n["clip"] = rhs.clip;
+      n["phase"] = rhs.phase;
+      n["name"] = rhs.name;
+      if (rhs.includeMixer) n["include-mixer"] = true;
+      return n;
+    }
+    static bool decode(const Node& n, GameplayAnimationMarker& rhs) {
+      if (!n.IsMap()) return false;
+      rhs.clip = n["clip"].as<unsigned>(0);
+      rhs.phase = n["phase"].as<float>(0.5f);
+      rhs.name = n["name"].as<std::string>("");
+      rhs.includeMixer = n["include-mixer"].as<bool>(false);
+      return true;
+    }
+  };
+
+  inline Node EncodeGameplayAnimationMarkers(const InstanceSettings& instance) {
+    if (instance.isGameplayAnimationMarkers.empty()) return Node(NodeType::Undefined);
+    return convert<std::vector<GameplayAnimationMarker>>::encode(instance.isGameplayAnimationMarkers);
+  }
+
+  // The editor's .acfg writer emits fields directly; the Node codec is used by prefab and Play-scene assets.
+  inline void EmitGameplayAnimationMarkers(Emitter& out, const InstanceSettings& instance) {
+    if (const auto markers = EncodeGameplayAnimationMarkers(instance)) {
+      out << Key << "gameplay-animation-markers" << Value << markers;
+    }
+  }
+
+  template<>
   struct convert<AudioSourceSettings> {
     static Node encode(const AudioSourceSettings& rhs) {
       Node node;
@@ -320,12 +354,92 @@ namespace YAML {
     }
   };
 
+  // Share the field name and canonical form with the editor's direct .acfg writer.
+  inline constexpr auto SceneObjectIdKey = "object-id";
+  inline constexpr auto SceneParentIdKey = "parent-id";
+  inline void EmitSceneObjectIds(Emitter& out, const InstanceSettings& instance) {
+    if (const auto key = scene_object_ids::Canonical(instance.isSceneObjectId); !key.empty())
+      out << Key << SceneObjectIdKey << Value << key;
+    if (const auto key = scene_object_ids::Canonical(instance.isSceneParentId); !key.empty())
+      out << Key << SceneParentIdKey << Value << key;
+  }
+
+  inline constexpr auto PrefabLinkKey = "prefab-link";
+  inline Node EncodePrefabLink(const InstanceSettings& instance) {
+    if (!instance.isPrefabLink || !instance.isPrefabLink->IsValid()) return Node(NodeType::Undefined);
+    Node node(NodeType::Map);
+    node["project"] = instance.isPrefabLink->project;
+    node["reference"] = instance.isPrefabLink->reference;
+    if (instance.isPrefabLink->IsTree()) {
+      node["tree-root"] = instance.isPrefabLink->treeRoot;
+      node["tree-node"] = instance.isPrefabLink->treeNode;
+      node["source-name"] = instance.isPrefabLink->sourceName;
+    }
+    return node;
+  }
+  inline void EmitPrefabLink(Emitter& out, const InstanceSettings& instance) {
+    if (const auto link = EncodePrefabLink(instance)) out << Key << PrefabLinkKey << Value << link;
+  }
+  inline std::optional<PrefabInstanceLink> DecodePrefabLink(const Node& node) {
+    if (!node || !node.IsMap() || (node.size() != 2 && node.size() != 5)) return {};
+    const auto project = node["project"], reference = node["reference"];
+    if (!project || !reference || !project.IsScalar() || !reference.IsScalar()) return {};
+    PrefabInstanceLink link{project.Scalar(), reference.Scalar()};
+    if (node.size() == 5) {
+      const auto root = node["tree-root"], index = node["tree-node"], name = node["source-name"];
+      if (!root || !root.IsScalar() || root.Scalar().empty() || !index || !index.IsScalar() || !name || !name.IsScalar()) return {};
+      link.sourceName = name.Scalar();
+      link.treeRoot = root.Scalar();
+      link.treeNode = index.as<std::size_t>(128);
+    }
+    return link.IsValid() ? std::optional(std::move(link)) : std::nullopt;
+  }
+
+  inline constexpr auto ScriptNavigationKey = "script-navigation";
+
+  inline Node EncodeScriptNavigation(const InstanceSettings& instance) {
+    const auto& settings = instance.isScriptNavigation;
+    if (!settings.IsValid() || settings == navigation::FollowerSettings{}) return Node(NodeType::Undefined);
+    Node result(NodeType::Map);
+    result["speed"] = settings.speed;
+    result["stopping-distance"] = settings.stoppingDistance;
+    if (settings.acceleration != 0) result["acceleration"] = settings.acceleration;
+    if (settings.deceleration != 0) result["deceleration"] = settings.deceleration;
+    if (settings.turnSpeed != 0) result["turn-speed"] = settings.turnSpeed;
+    return result;
+  }
+
+  inline void EmitScriptNavigation(Emitter& out, const InstanceSettings& instance) {
+    if (const auto profile = EncodeScriptNavigation(instance)) out << Key << ScriptNavigationKey << Value << profile;
+  }
+
+  inline navigation::FollowerSettings DecodeScriptNavigation(const Node& profile) {
+    if (!profile) return {};
+    try {
+      if (profile.IsMap()) {
+        navigation::FollowerSettings settings;
+        if (profile["speed"]) settings.speed = profile["speed"].as<float>();
+        if (profile["stopping-distance"]) settings.stoppingDistance = profile["stopping-distance"].as<float>();
+        if (profile["acceleration"]) settings.acceleration = profile["acceleration"].as<float>();
+        if (profile["deceleration"]) settings.deceleration = profile["deceleration"].as<float>();
+        if (profile["turn-speed"]) settings.turnSpeed = profile["turn-speed"].as<float>();
+        if (settings.IsValid()) return settings;
+      }
+    } catch (const Exception&) {}
+    Logger::log(1, "Navigation: ignoring invalid authored follower profile\n");
+    return {};
+  }
+
   /* read and write InstanceSettings */
   template<>
   struct convert<ExtendedInstanceSettings> {
     static Node encode(const ExtendedInstanceSettings& rhs) {
       Node node;
       node["model-file"] = rhs.isModelFile;
+      if (const auto key = scene_object_ids::Canonical(rhs.isSceneObjectId); !key.empty()) node[SceneObjectIdKey] = key;
+      if (const auto key = scene_object_ids::Canonical(rhs.isSceneParentId); !key.empty()) node[SceneParentIdKey] = key;
+      if (const auto link = EncodePrefabLink(rhs)) node[PrefabLinkKey] = link;
+      if (!rhs.isObjectName.empty()) node["object-name"] = rhs.isObjectName;
       node["position"] = rhs.isWorldPosition;
       node["rotation"] = rhs.isWorldRotation;
       node["scale"] = rhs.isScale;
@@ -335,8 +449,11 @@ namespace YAML {
       node["anim-clip-speed"] = rhs.isAnimSpeedFactor;
       node["anim-blend-factor"] = rhs.isAnimBlendFactor;
       node["target-of-cameras"] = rhs.eisCameraNames;
+      if (!rhs.isGameplay.empty()) node["gameplay"] = scripting::EncodeGameplayObject(rhs.isGameplay);
+      if (!rhs.isScripting.empty()) node["scripting"] = scripting::EncodeScriptSettings(rhs.isScripting);
       if (!rhs.isAudioSources.empty()) node["audio-sources"] = rhs.isAudioSources;
       if (!rhs.isAudioAnimationMarkers.empty()) node["audio-animation-markers"] = rhs.isAudioAnimationMarkers;
+      if (const auto markers = EncodeGameplayAnimationMarkers(rhs)) node["gameplay-animation-markers"] = markers;
       if (!rhs.isNodeTreeName.empty()) {
         node["node-tree"] = rhs.isNodeTreeName;
       }
@@ -350,6 +467,7 @@ namespace YAML {
       if (rhs.isHeadUpDownMove != 0.0f) {
         node["head-anim-up-down-timestamp"] = rhs.isHeadUpDownMove;
       }
+      if (const auto profile = EncodeScriptNavigation(rhs)) node[ScriptNavigationKey] = profile;
       node["enable-navigation"] = rhs.isNavigationEnabled;
       node["path-target-instance"] = rhs.isPathTargetInstance;
       return node;
@@ -358,8 +476,24 @@ namespace YAML {
     static bool decode(const Node& node, ExtendedInstanceSettings& rhs) {
       InstanceSettings defaultSettings{};
       rhs.isModelFile = node["model-file"].as<std::string>();
+      const auto objectId = node[SceneObjectIdKey];
+      rhs.isSceneObjectId = (objectId && objectId.IsScalar()) ? scene_object_ids::Canonical(objectId.Scalar()) : std::string{};
+      const auto parentId = node[SceneParentIdKey];
+      rhs.isSceneParentId = (parentId && parentId.IsScalar()) ? scene_object_ids::Canonical(parentId.Scalar()) : std::string{};
+      rhs.isPrefabLink = DecodePrefabLink(node[PrefabLinkKey]);
+      rhs.isObjectName = node["object-name"].as<std::string>("");
+      if (rhs.isObjectName.size() > 256 || rhs.isObjectName.find('\0') != rhs.isObjectName.npos) rhs.isObjectName.clear();
+      rhs.isGameplay = scripting::DecodeGameplayObject(node["gameplay"]);
+      rhs.isScripting = scripting::DecodeScriptSettings(node["scripting"]);
       rhs.isAudioSources.clear();
       rhs.isAudioAnimationMarkers = node["audio-animation-markers"].as<std::vector<AudioAnimationMarker>>(std::vector<AudioAnimationMarker>{});
+      rhs.isGameplayAnimationMarkers.clear();
+      if (const auto markers = node["gameplay-animation-markers"]; markers && markers.IsSequence()) {
+        for (std::size_t i = 0; i < std::min(markers.size(), MaxGameplayAnimationMarkers); ++i) {
+          try { rhs.isGameplayAnimationMarkers.push_back(markers[i].as<GameplayAnimationMarker>()); }
+          catch (const YAML::Exception&) { /* Ignore malformed optional rows, not the instance. */ }
+        }
+      }
       const auto sources = node["audio-sources"];
       if (sources && sources.IsMap()) {
         for (const auto& entry : sources) {
@@ -475,6 +609,7 @@ namespace YAML {
           rhs.isHeadUpDownMove = defaultSettings.isHeadUpDownMove;
         }
       }
+      rhs.isScriptNavigation = DecodeScriptNavigation(node[ScriptNavigationKey]);
       if (node["enable-navigation"]) {
         try {
           rhs.isNavigationEnabled = node["enable-navigation"].as<bool>();
@@ -495,12 +630,23 @@ namespace YAML {
     }
   };
 
+  inline constexpr auto PlayVisibilityMaskKey = "play-visibility-mask";
+
+  inline bool HasCustomPlayVisibilityMask(const CameraSettings& settings) {
+    return settings.csPlayVisibilityMask != scripting::AllGameplayLayers;
+  }
+
+  inline void EmitPlayVisibilityMask(Emitter& out, const CameraSettings& settings) {
+    if (HasCustomPlayVisibilityMask(settings)) out << Key << PlayVisibilityMaskKey << Value << settings.csPlayVisibilityMask;
+  }
+
   /* read and write CameraSettings */
   template<>
   struct convert<CameraSettings> {
     static Node encode(const CameraSettings& rhs) {
       Node node;
       node["camera-name"] = rhs.csCamName;
+      if (HasCustomPlayVisibilityMask(rhs)) node[PlayVisibilityMaskKey] = rhs.csPlayVisibilityMask;
       node["position"] = rhs.csWorldPosition;
       node["view-azimuth"] = rhs.csViewAzimuth;
       node["view-elevation"] = rhs.csViewElevation;
@@ -530,6 +676,14 @@ namespace YAML {
     static bool decode(const Node& node, CameraSettings& rhs) {
       CameraSettings defaultSettings{};
       rhs.csCamName = node["camera-name"].as<std::string>();
+      rhs.csPlayVisibilityMask = scripting::AllGameplayLayers;
+      if (const auto mask = node[PlayVisibilityMaskKey]) {
+        try {
+          rhs.csPlayVisibilityMask = mask.as<scripting::LayerMask>();
+        } catch (const YAML::Exception&) {
+          Logger::log(1, "%s warning: invalid Play visibility mask for camera '%s', using all layers\n", __FUNCTION__, rhs.csCamName.c_str());
+        }
+      }
       try {
         rhs.csWorldPosition = node["position"].as<glm::vec3>();
       } catch (...) {
@@ -672,7 +826,8 @@ namespace YAML {
     node["body"] = static_cast<int>(settings.isPhysX.type);
     node["enabled"] = settings.isPhysX.enabled;
     node["collide-with-level"] = settings.isPhysX.collideWithLevel;
-    node["collider"] = settings.isPhysX.collider == PhysicsCollider::box ? "box" : "capsule";
+    node["collider"] = settings.isPhysX.collider == PhysicsCollider::box ? "box" :
+        settings.isPhysX.collider == PhysicsCollider::sphere ? "sphere" : "capsule";
     const auto role = settings.isPhysX.role;
     node["shape-role"] = role == PhysicsShapeRole::trigger ? "trigger" :
         role == PhysicsShapeRole::sceneQuery ? "scene-query" : "simulation";
@@ -697,8 +852,9 @@ namespace YAML {
     }
     settings.isPhysX.enabled = node["enabled"].as<bool>(true);
     settings.isPhysX.collideWithLevel = node["collide-with-level"].as<bool>(true);
-    settings.isPhysX.collider = node["collider"].as<std::string>("capsule") == "box" ?
-        PhysicsCollider::box : PhysicsCollider::capsule;
+    const auto collider = node["collider"].as<std::string>("capsule");
+    settings.isPhysX.collider = collider == "box" ? PhysicsCollider::box :
+        collider == "sphere" ? PhysicsCollider::sphere : PhysicsCollider::capsule;
     const auto role = node["shape-role"].as<std::string>("simulation");
     settings.isPhysX.role = role == "trigger" ? PhysicsShapeRole::trigger :
         role == "scene-query" ? PhysicsShapeRole::sceneQuery : PhysicsShapeRole::simulation;

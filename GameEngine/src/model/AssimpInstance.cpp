@@ -5,9 +5,11 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtx/quaternion.hpp>
+#include <glm/gtx/matrix_decompose.hpp>
 
 #include "ModelSettings.h"
 #include "../tools/Logger.h"
+#include "../tools/SceneObjectIds.h"
 
 namespace {
 glm::vec3 restoreLegacyHeading(glm::vec3 rotation) {
@@ -68,21 +70,224 @@ animationState AssimpInstance::getAnimState() {
   return mAnimState;
 }
 
-void AssimpInstance::updateAnimation(float deltaTime) {
-  if (!mAssimpModel) {
+namespace {
+// The GPU resamples imported channels onto the model's shared lookup range.
+std::optional<double> clipSeconds(AssimpAnimClip& clip) {
+  const double ticks = clip.getClipDuration(), rate = clip.getClipTicksPerSecond();
+  const double seconds = ticks / (std::isfinite(rate) && rate > 0 ? rate : 25.0);
+  return std::isfinite(seconds) && seconds >= 1e-6 && seconds <= 1e6 ? std::optional(seconds) : std::nullopt;
+}
+std::optional<unsigned> namedClip(AssimpModel& model, std::string_view name) {
+  if (name.empty()) return {};
+  const auto& clips = model.getAnimClips();
+  for (unsigned i = 0; i < clips.size(); ++i) if (clips[i] && clips[i]->getClipName() == name) return i;
+  return {};
+}
+
+void collectAnimationMarkers(const std::vector<GameplayAnimationMarker>& authored, AssimpAnimClip& clip,
+    unsigned index, double period, double start, double end, bool loop, bool atStart, bool finished, bool mixer,
+    std::vector<scripting::ScriptAnimationEvent>& events) {
+  const auto duration = clipSeconds(clip);
+  if (!duration) return;
+  struct Marker { double crossing; const GameplayAnimationMarker* marker; };
+  std::vector<Marker> crossed;
+  for (std::size_t i = 0; i < std::min(authored.size(), MaxGameplayAnimationMarkers); ++i) {
+    const auto& marker = authored[i];
+    if ((mixer && !marker.includeMixer) || marker.clip != index || marker.name.size() > 96 || marker.name == "AnimationFinished" ||
+        !scripting::IsValidName(marker.name) || !std::isfinite(marker.phase) || marker.phase < 0 || marker.phase > 1) continue;
+    const double point = marker.phase * period;
+    double crossing = point;
+    if (point <= start && !(atStart && point == 0)) {
+      if (!loop) continue;
+      crossing += period;
+    }
+    if (crossing <= end) crossed.push_back({crossing, &marker}); // One delivery per marker, even after several loops.
+  }
+  if (crossed.empty() && !finished) return;
+  std::stable_sort(crossed.begin(), crossed.end(), [](const auto& a, const auto& b) { return a.crossing < b.crossing; });
+  const auto name = clip.getClipName();
+  for (const auto& [unused, marker] : crossed)
+    events.push_back({marker->name, name, index, marker->phase, static_cast<float>(marker->phase * *duration)});
+  if (finished) events.push_back({"AnimationFinished", name, index, 1, static_cast<float>(*duration), true});
+}
+}
+
+bool AssimpInstance::playScriptAnimation(unsigned clip, bool loop, float transition) {
+  if (!mAssimpModel || clip >= mAssimpModel->getAnimClips().size() || mAssimpModel->getBoneList().empty()) return false;
+  const auto& entry = mAssimpModel->getAnimClips()[clip];
+  const auto duration = entry ? clipSeconds(*entry) : std::nullopt;
+  if (!duration || !std::isfinite(transition) || transition < 0 || transition > 60 ||
+      (transition > 0 && (!mScriptClip || mScriptClipFade))) return false;
+  if (!mSavedScriptAnimation) mSavedScriptAnimation = AnimationValues{mInstanceSettings.isFirstAnimClipNr,
+      mInstanceSettings.isSecondAnimClipNr, mInstanceSettings.isFirstClipAnimPlayTimePos,
+      mInstanceSettings.isSecondClipAnimPlayTimePos, mInstanceSettings.isAnimBlendFactor};
+  if (transition > 0) mScriptClipFade = ClipFade{mScriptClip->index,
+      static_cast<float>(mScriptClip->seconds / mScriptClip->duration * mAssimpModel->getMaxClipDuration()), 0, transition};
+  else mScriptClipFade.reset();
+  mScriptClip = ExplicitClip{clip, 0, *duration, loop};
+  mScriptAnimationPaused = false;
+  publishScriptPose();
+  return true;
+}
+
+bool AssimpInstance::playNamedScriptAnimation(std::string_view name, bool loop, float transition) {
+  const auto clip = mAssimpModel ? namedClip(*mAssimpModel, name) : std::nullopt;
+  return clip && playScriptAnimation(*clip, loop, transition);
+}
+std::optional<float> AssimpInstance::animationDuration(std::string_view name) const {
+  const auto clip = mAssimpModel ? namedClip(*mAssimpModel, name) : std::nullopt;
+  if (clip) if (const auto seconds = clipSeconds(*mAssimpModel->getAnimClips()[*clip])) return static_cast<float>(*seconds);
+  return {};
+}
+std::optional<scripting::ScriptAnimationInfo> AssimpInstance::animationInfo() const {
+  if (!mAssimpModel || mAssimpModel->getBoneList().empty()) return {};
+  const auto index = mScriptClip ? mScriptClip->index : getAudioClip();
+  const auto& clips = mAssimpModel->getAnimClips();
+  if (index >= clips.size() || !clips[index]) return {};
+  const auto duration = clipSeconds(*clips[index]);
+  if (!duration) return {};
+  const auto shared = mAssimpModel->getMaxClipDuration();
+  const double seconds = mScriptClip ? mScriptClip->seconds : shared > 0 ?
+      std::clamp(getAudioClipTime() / shared, 0.0f, 1.0f) * *duration : 0;
+  return scripting::ScriptAnimationInfo{clips[index]->getClipName(), index, static_cast<float>(seconds),
+      static_cast<float>(*duration), mScriptClip.has_value(), !mScriptAnimationPaused && mScriptAnimationSpeed > 0 &&
+      (!mScriptClip || !mScriptClip->finished), mScriptClip ? mScriptClip->loop : true};
+}
+
+std::optional<scripting::ScriptBonePose> AssimpInstance::getScriptBonePose(std::string_view name) const {
+  if (!mAssimpModel || name.empty()) return {};
+  const auto& bones = mAssimpModel->getBoneList();
+  const auto& parents = mAssimpModel->getBoneParentIndexList();
+  const auto& clips = mAssimpModel->getAnimClips();
+  if (bones.empty() || parents.size() != bones.size()) return {};
+  const auto bone = std::ranges::find_if(bones, [&](const auto& entry) { return entry && entry->getBoneName() == name; });
+  if (bone == bones.end()) return {};
+
+  const auto first = mInstanceSettings.isFirstAnimClipNr, second = mInstanceSettings.isSecondAnimClipNr;
+  const auto aTime = mInstanceSettings.isFirstClipAnimPlayTimePos, bTime = mInstanceSettings.isSecondClipAnimPlayTimePos;
+  const float blend = mInstanceSettings.isAnimBlendFactor;
+  if (first >= clips.size() || second >= clips.size() || !clips[first] || !clips[second] ||
+      !std::isfinite(aTime) || !std::isfinite(bTime) || aTime < 0 || bTime < 0 ||
+      !std::isfinite(blend) || blend < 0 || blend > 1) return {};
+
+  glm::mat4 chain(1);
+  auto index = static_cast<int32_t>(bone - bones.begin());
+  for (std::size_t depth = 0; index != -1; ++depth) {
+    if (index < 0 || static_cast<std::size_t>(index) >= bones.size() || depth >= bones.size()) return {};
+    const auto* a = clips[first]->getBoneChannel(index);
+    const auto* b = clips[second]->getBoneChannel(index);
+    const auto lhs = a ? a->sampleLookup(aTime) : AssimpAnimChannel::Pose{};
+    const auto rhs = b ? b->sampleLookup(bTime) : AssimpAnimChannel::Pose{};
+    const auto rotation = glm::normalize(glm::slerp(lhs.rotation, rhs.rotation, blend));
+    const auto local = glm::translate(glm::mat4(1), glm::mix(lhs.translation, rhs.translation, blend)) *
+        glm::mat4_cast(rotation) * glm::scale(glm::mat4(1), glm::mix(lhs.scale, rhs.scale, blend));
+    chain = local * chain;
+    index = parents[index];
+  }
+  // Skinning appends inverse bind; attachments need the joint frame itself instead.
+  const auto world = mInstanceRootMatrix * chain;
+  for (int col = 0; col < 4; ++col)
+    if (!scripting::IsFinite(glm::vec3(world[col])) || !std::isfinite(world[col].w)) return {};
+  scripting::ScriptBonePose result{world, {}};
+  glm::vec3 scale, translation, skew;
+  glm::vec4 perspective;
+  glm::quat orientation;
+  if (glm::decompose(world, scale, orientation, translation, skew, perspective)) {
+    const auto rotation = glm::normalize(orientation);
+    if (scripting::IsFinite({rotation.x, rotation.y, rotation.z}) && std::isfinite(rotation.w)) result.rotation = rotation;
+  }
+  return result;
+}
+
+bool AssimpInstance::seekScriptAnimation(float seconds) {
+  if (!mScriptClip || !std::isfinite(seconds) || seconds < 0 || seconds > static_cast<float>(mScriptClip->duration)) return false;
+  auto& clip = *mScriptClip;
+  clip.seconds = seconds == static_cast<float>(clip.duration) ? (clip.loop ? 0 : clip.duration) : seconds;
+  clip.atStart = false;
+  clip.finished = !clip.loop && clip.seconds == clip.duration;
+  publishScriptPose();
+  return true;
+}
+
+void AssimpInstance::publishScriptPose() {
+  const auto& clip = *mScriptClip;
+  const auto targetFrame = static_cast<float>(clip.seconds / clip.duration * mAssimpModel->getMaxClipDuration());
+  mInstanceSettings.isSecondAnimClipNr = clip.index;
+  mInstanceSettings.isSecondClipAnimPlayTimePos = targetFrame;
+  mInstanceSettings.isFirstAnimClipNr = mScriptClipFade ? mScriptClipFade->source : clip.index;
+  mInstanceSettings.isFirstClipAnimPlayTimePos = mScriptClipFade ? mScriptClipFade->sourceFrame : targetFrame;
+  mInstanceSettings.isAnimBlendFactor = mScriptClipFade ? mScriptClipFade->elapsed / mScriptClipFade->duration : 0;
+}
+
+void AssimpInstance::advanceScriptClip(double step, std::vector<scripting::ScriptAnimationEvent>* events) {
+  auto& clip = *mScriptClip;
+  if (!(step > 0) || !std::isfinite(step)) return;
+  if (mScriptClipFade) {
+    mScriptClipFade->elapsed = std::min<double>(mScriptClipFade->duration, mScriptClipFade->elapsed + step);
+    if (mScriptClipFade->elapsed >= mScriptClipFade->duration) mScriptClipFade.reset();
+  }
+  if (!clip.finished) {
+    const double end = clip.loop ? clip.seconds + step : std::min(clip.seconds + step, clip.duration);
+    const bool finished = !clip.loop && end == clip.duration;
+    if (events) collectAnimationMarkers(mInstanceSettings.isGameplayAnimationMarkers,
+        *mAssimpModel->getAnimClips()[clip.index], clip.index, clip.duration, clip.seconds, end,
+        clip.loop, clip.atStart, finished, false, *events);
+    clip.atStart = false;
+    clip.seconds = clip.loop ? std::fmod(end, clip.duration) : end;
+    clip.finished = finished;
+  }
+  publishScriptPose();
+}
+
+scripting::ScriptAnimationState AssimpInstance::getScriptAnimationState() const {
+  if (mScriptClip) return {mScriptClip->index, static_cast<float>(mScriptClip->seconds * 1000), mScriptAnimationSpeed,
+      mScriptAnimationPaused || mScriptClip->finished};
+  return {getAudioClip(), getAudioClipTime(), mScriptAnimationSpeed, mScriptAnimationPaused};
+}
+
+void AssimpInstance::resetScriptAnimation() {
+  if (mSavedScriptAnimation) {
+    const auto saved = *mSavedScriptAnimation;
+    mInstanceSettings.isFirstAnimClipNr = saved.a; mInstanceSettings.isSecondAnimClipNr = saved.b;
+    mInstanceSettings.isFirstClipAnimPlayTimePos = saved.ta; mInstanceSettings.isSecondClipAnimPlayTimePos = saved.tb;
+    mInstanceSettings.isAnimBlendFactor = saved.blend;
+    mSavedScriptAnimation.reset();
+  }
+  mScriptClip.reset(); mScriptClipFade.reset(); mScriptAnimationSpeed = 1; mScriptAnimationPaused = false;
+}
+
+void AssimpInstance::updateAnimation(float deltaTime, std::vector<scripting::ScriptAnimationEvent>* events) {
+  if (!mAssimpModel || mScriptAnimationPaused || !std::isfinite(deltaTime) || deltaTime <= 0) return;
+  if (mScriptClip) {
+    advanceScriptClip(static_cast<double>(deltaTime) * mScriptAnimationSpeed, events);
     return;
   }
+  deltaTime *= mScriptAnimationSpeed;
+  if (!(deltaTime > 0) || !std::isfinite(deltaTime)) return;
 
-  mInstanceSettings.isFirstClipAnimPlayTimePos += deltaTime * mInstanceSettings.isAnimSpeedFactor * 1000.0f;
+  const auto state = mAnimState;
+  const auto dominant = getAudioClip();
+  const auto firstTime = mInstanceSettings.isFirstClipAnimPlayTimePos;
+  const auto dominantTime = getAudioClipTime();
+  const auto period = mAssimpModel->getMaxClipDuration();
+  const auto step = deltaTime * mInstanceSettings.isAnimSpeedFactor * 1000.0f;
+  const auto end = firstTime + step;
+  if (!(period > 0) || !std::isfinite(period) || !std::isfinite(end)) return;
 
-  /* check for a time rollover */
-  mAnimRestarted = false;
-  if (mInstanceSettings.isFirstClipAnimPlayTimePos >= mAssimpModel->getMaxClipDuration()) {
-    mAnimRestarted = true;
-  }
-
-  mInstanceSettings.isFirstClipAnimPlayTimePos = std::fmod(mInstanceSettings.isFirstClipAnimPlayTimePos, mAssimpModel->getMaxClipDuration());
+  mAnimRestarted = end >= period;
+  const auto wrapped = std::fmod(end, period);
+  mInstanceSettings.isFirstClipAnimPlayTimePos = wrapped;
   updateAnimStateMachine(deltaTime);
+
+  // During transitions the channels can freeze or reset. Never infer crossings across such a jump.
+  if (!events || mInstanceSettings.isGameplayAnimationMarkers.empty() || state != mAnimState ||
+      (state != animationState::playIdleWalkRun && state != animationState::playActionAnim) ||
+      dominant != getAudioClip() || dominantTime != firstTime || getAudioClipTime() != wrapped ||
+      firstTime < 0 || firstTime >= period || !(end > firstTime)) return;
+  const auto& clips = mAssimpModel->getAnimClips();
+  if (dominant >= clips.size() || !clips[dominant]) return;
+  collectAnimationMarkers(mInstanceSettings.isGameplayAnimationMarkers, *clips[dominant], dominant,
+      period, firstTime, end, true, false, false, true, *events);
 }
 
 void AssimpInstance::updateAnimStateMachine(float deltaTime) {
@@ -496,6 +701,13 @@ void AssimpInstance::setScale(float scale) {
   updateModelRootMatrix();
 }
 
+void AssimpInstance::setHierarchyWorldPose(const scripting::ScriptObjectTransform& pose) noexcept {
+  mInstanceSettings.isWorldPosition = pose.position;
+  mInstanceSettings.isWorldRotation = pose.rotation;
+  mInstanceSettings.isScale = pose.scale;
+  updateModelRootMatrix();
+}
+
 void AssimpInstance::setSwapYZAxis(bool value) {
   mInstanceSettings.isSwapYZAxis = value;
   updateModelRootMatrix();
@@ -520,14 +732,30 @@ bool AssimpInstance::getSwapYZAxis() {
   return mInstanceSettings.isSwapYZAxis;
 }
 
+bool AssimpInstance::supportsAuthoredParenting() const {
+  const auto& s = mInstanceSettings;
+  return mAssimpModel && mAssimpModel->getPhysXSettings().simulationBodyType() != PhysicsBodyType::dynamicBody &&
+      scripting::IsFinite(s.isWorldPosition) && scripting::IsFinite(s.isWorldRotation) && std::isfinite(s.isScale) && s.isScale > 0;
+}
+
+bool AssimpInstance::initializeSceneObjectId(std::string_view key) {
+  if (!mSceneObjectId.empty()) return false;
+  mSceneObjectId = scene_object_ids::Canonical(key);
+  return !mSceneObjectId.empty();
+}
+
 void AssimpInstance::setInstanceSettings(InstanceSettings settings) {
-  mInstanceSettings = settings;
+  // Incoming settings may have originated from a different instance (clone or prefab).
+  settings.isSceneObjectId.clear();
+  mInstanceSettings = std::move(settings);
   mInstanceSettings.isWorldRotation = restoreLegacyHeading(settings.isWorldRotation);
   updateModelRootMatrix();
 }
 
 InstanceSettings AssimpInstance::getInstanceSettings() {
-  return mInstanceSettings;
+  auto settings = mInstanceSettings;
+  settings.isSceneObjectId = mSceneObjectId;
+  return settings;
 }
 
 int AssimpInstance::getInstanceIndexPosition() {

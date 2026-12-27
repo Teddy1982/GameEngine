@@ -19,7 +19,7 @@ float toSRGB(float x) {
 
 vec4 shadeSurface() {
   vec3 norm = normalize(normal.xyz);
-  vec3 ambient = max(lightColor.rgb, vec3(0.05)) * 0.1;
+  vec3 ambient = ambientLight.rgb;
   vec3 diffuse = lightColor.rgb * max(dot(norm, normalize(lightPos.xyz)), 0.0);
   for (uint i = 0u; i < min(pointLightInfo.x, maxPointLights); ++i) {
     PointLight light = pointLights[i];
@@ -34,8 +34,8 @@ vec4 shadeSurface() {
   }
 
   float fogDistance = gl_FragCoord.z / gl_FragCoord.w;
-  float fogAmount = 1.0 - clamp(exp(-pow(fogParameters.x * fogDistance, 2.0)), 0.0, 1.0);
-  vec4 fogColor = vec4(lightColor.rgb, 1.0) * 0.25;
+  float fogAmount = 1.0 - clamp(exp(-pow(fogDensityAndColor.x * fogDistance, 2.0)), 0.0, 1.0);
+  vec4 fogColor = vec4(fogDensityAndColor.yzw, 0.25); // Preserve the existing alpha path.
   vec4 shaded = vec4(min(ambient + diffuse, vec3(1.0)), 1.0) * texture(tex, texCoord) * color;
   vec4 result = mix(shaded, fogColor * color, fogAmount);
   return vec4(toSRGB(result.r), toSRGB(result.g), toSRGB(result.b), result.a);

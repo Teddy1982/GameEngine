@@ -1,0 +1,37 @@
+scene-version: 1
+levels: [Levels/de_dust.glb]
+sound-assets:
+  SandSteps: [Audio/Sounds/Fantozzi-SandL1.wav, Audio/Sounds/Fantozzi-SandR3.wav]
+objects:
+  - model-file: Models/Voxel/Voxel.glb
+    object-name: Scene Switch
+    position: [0, 0, 0]
+    rotation: [0, 0, 0]
+    scale: 1
+    swap-axes: false
+    1st-anim-clip-number: 0
+    2nd-anim-clip-number: 0
+    anim-clip-speed: 1
+    anim-blend-factor: 0
+    audio-sources:
+      Arrival: {asset: SandSteps, type: sound-3d, volume: 0.25, play-on-start: true}
+    scripting:
+      components:
+        - class: Example.SceneSwitch
+          project: demo
+          properties:
+            Destination: {type: string, value: 'LevelZone'}
+            SpawnPersistentMarker: {type: bool, value: true}
+cameras:
+  - camera-name: FreeCam
+    position: [0, 1, 6]
+    view-azimuth: 0
+    view-elevation: -8
+    camera-type: 4
+    camera-projection: 0
+    field-of-view: 75
+game-ui:
+  version: 1
+  nodes:
+    - {id: 75020000-0000-0000-0000-000000000001, kind: canvas, name: Loading, reference-size: [1280, 720]}
+    - {id: 75020000-0000-0000-0000-000000000002, parent: 75020000-0000-0000-0000-000000000001, kind: progress-bar, name: SceneLoadingBar, visible: false, position: [24, 24], size: [220, 22], value: 0, maximum: 1, color: [0.12, 0.12, 0.12, 0.85], fill-color: [0.22, 0.65, 0.9, 1]}

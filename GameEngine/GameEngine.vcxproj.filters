@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <Filter Include="Quelldateien">
@@ -52,6 +52,12 @@
     <Filter Include="Quelldateien\window">
       <UniqueIdentifier>{b0bc6b56-ade4-4880-b92e-0ee3a6daa140}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Headerdateien\scripting">
+      <UniqueIdentifier>{6b71a3d8-a2e4-4f82-b326-edaa4a273d4c}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Quelldateien\scripting">
+      <UniqueIdentifier>{15c9634d-a914-48cc-8825-b67db4ac7138}</UniqueIdentifier>
+    </Filter>
     <Filter Include="Headerdateien\editor">
       <UniqueIdentifier>{01ebf827-ee5f-488e-a481-8f28349e5e8f}</UniqueIdentifier>
     </Filter>
@@ -72,10 +78,22 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="src\scripting\ScriptBuildConsole.h">
+      <Filter>Headerdateien\scripting</Filter>
+    </ClInclude>
+    <ClInclude Include="src\scripting\VisualStudioScripts.h">
+      <Filter>Headerdateien\scripting</Filter>
+    </ClInclude>
+    <ClInclude Include="src\scripting\ScriptBehaviour.h">
+      <Filter>Headerdateien\scripting</Filter>
+    </ClInclude>
     <ClInclude Include="src\editor\Enums.h">
       <Filter>Headerdateien\editor</Filter>
     </ClInclude>
     <ClInclude Include="src\editor\GameObjectHierarchy.h">
+      <Filter>Headerdateien\editor</Filter>
+    </ClInclude>
+    <ClInclude Include="src\editor\GameUIEditor.h">
       <Filter>Headerdateien\editor</Filter>
     </ClInclude>
     <ClInclude Include="src\editor\Inspector.h">
@@ -186,6 +204,9 @@
     <ClInclude Include="src\model\InstanceSettings.h">
       <Filter>Headerdateien\model</Filter>
     </ClInclude>
+    <ClInclude Include="src\model\HierarchyPose.h">
+      <Filter>Headerdateien\model</Filter>
+    </ClInclude>
     <ClInclude Include="src\model\LevelSettings.h">
       <Filter>Headerdateien\model</Filter>
     </ClInclude>
@@ -216,10 +237,67 @@
     <ClInclude Include="src\octree\TriangleOctree.h">
       <Filter>Headerdateien\octree</Filter>
     </ClInclude>
+    <ClInclude Include="src\editor\ScriptComponentEdits.h">
+      <Filter>Headerdateien\vulkan</Filter>
+    </ClInclude>
+    <ClInclude Include="src\scripting\ScriptTypes.h">
+      <Filter>Headerdateien\scripting</Filter>
+    </ClInclude>
+    <ClInclude Include="src\scripting\ScriptApi.h">
+      <Filter>Headerdateien\vulkan</Filter>
+    </ClInclude>
+    <ClInclude Include="src\scripting\ScriptComponent.h">
+      <Filter>Headerdateien\scripting</Filter>
+    </ClInclude>
+    <ClInclude Include="src\scripting\ScriptRegistry.h">
+      <Filter>Headerdateien\scripting</Filter>
+    </ClInclude>
+    <ClInclude Include="src\scripting\InputActions.h">
+      <Filter>Headerdateien\scripting</Filter>
+    </ClInclude>
+    <ClInclude Include="src\scripting\SaveStore.h">
+      <Filter>Headerdateien\scripting</Filter>
+    </ClInclude>
+    <ClInclude Include="src\scripting\LayerCollisionMatrix.h">
+      <Filter>Headerdateien\scripting</Filter>
+    </ClInclude>
+    <ClInclude Include="src\scripting\ProjectScripts.h">
+      <Filter>Headerdateien\scripting</Filter>
+    </ClInclude>
+    <ClInclude Include="src\scripting\ScriptModule.h">
+      <Filter>Headerdateien\scripting</Filter>
+    </ClInclude>
+    <ClInclude Include="src\scripting\ScriptRuntime.h">
+      <Filter>Headerdateien\scripting</Filter>
+    </ClInclude>
+    <ClInclude Include="src\scripting\ScriptDebugDraw.h">
+      <Filter>Headerdateien\scripting</Filter>
+    </ClInclude>
+    <ClInclude Include="src\scripting\ScriptSerialization.h">
+      <Filter>Headerdateien\scripting</Filter>
+    </ClInclude>
+    <ClInclude Include="src\scripting\ScriptInstanceActor.h">
+      <Filter>Headerdateien\scripting</Filter>
+    </ClInclude>
     <ClInclude Include="src\tools\AABB.h">
       <Filter>Headerdateien\tools</Filter>
     </ClInclude>
     <ClInclude Include="src\tools\AudioManager.h">
+      <Filter>Headerdateien\tools</Filter>
+    </ClInclude>
+    <ClInclude Include="src\tools\PlayCameras.h">
+      <Filter>Headerdateien\tools</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ui\GameUI.h">
+      <Filter>Headerdateien\tools</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ui\GameUIYaml.h">
+      <Filter>Headerdateien\tools</Filter>
+    </ClInclude>
+    <ClInclude Include="src\tools\PlaySceneAssets.h">
+      <Filter>Headerdateien\tools</Filter>
+    </ClInclude>
+    <ClInclude Include="src\tools\SceneObjectIds.h">
       <Filter>Headerdateien\tools</Filter>
     </ClInclude>
     <ClInclude Include="src\tools\Camera.h">
@@ -234,6 +312,9 @@
     <ClInclude Include="src\tools\Logger.h">
       <Filter>Headerdateien\tools</Filter>
     </ClInclude>
+    <ClInclude Include="src\tools\GroundNavigation.h">
+      <Filter>Headerdateien\tools</Filter>
+    </ClInclude>
     <ClInclude Include="src\tools\PathFinder.h">
       <Filter>Headerdateien\tools</Filter>
     </ClInclude>
@@ -241,6 +322,9 @@
       <Filter>Headerdateien\tools</Filter>
     </ClInclude>
     <ClInclude Include="src\tools\Tools.h">
+      <Filter>Headerdateien\tools</Filter>
+    </ClInclude>
+    <ClInclude Include="src\tools\PrefabAssets.h">
       <Filter>Headerdateien\tools</Filter>
     </ClInclude>
     <ClInclude Include="src\tools\YamlParser.h">
@@ -321,6 +405,12 @@
     <ClInclude Include="src\vulkan\VertexBuffer.h">
       <Filter>Headerdateien\vulkan</Filter>
     </ClInclude>
+    <ClInclude Include="src\vulkan\InstanceDrawRange.h">
+      <Filter>Headerdateien\vulkan</Filter>
+    </ClInclude>
+    <ClInclude Include="src\vulkan\GameUIRenderer.h">
+      <Filter>Headerdateien\vulkan</Filter>
+    </ClInclude>
     <ClInclude Include="src\vulkan\VkRenderData.h">
       <Filter>Headerdateien\vulkan</Filter>
     </ClInclude>
@@ -353,6 +443,12 @@
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="src\scripting\ScriptBuildConsole.cpp">
+      <Filter>Quelldateien\scripting</Filter>
+    </ClCompile>
+    <ClCompile Include="src\scripting\VisualStudioScripts.cpp">
+      <Filter>Quelldateien\scripting</Filter>
+    </ClCompile>
     <ClCompile Include="imgui.cpp">
       <Filter>Quelldateien</Filter>
     </ClCompile>
@@ -387,6 +483,9 @@
       <Filter>Quelldateien</Filter>
     </ClCompile>
     <ClCompile Include="src\editor\GameObjectHierarchy.cpp">
+      <Filter>Quelldateien\editor</Filter>
+    </ClCompile>
+    <ClCompile Include="src\editor\GameUIEditor.cpp">
       <Filter>Quelldateien\editor</Filter>
     </ClCompile>
     <ClCompile Include="src\editor\Inspector.cpp">
@@ -506,6 +605,27 @@
     <ClCompile Include="src\octree\TriangleOctree.cpp">
       <Filter>Quelldateien\octree</Filter>
     </ClCompile>
+    <ClCompile Include="src\scripting\ScriptRuntime.cpp">
+      <Filter>Quelldateien\scripting</Filter>
+    </ClCompile>
+    <ClCompile Include="src\scripting\ScriptDebugDraw.cpp">
+      <Filter>Quelldateien\scripting</Filter>
+    </ClCompile>
+    <ClCompile Include="src\scripting\ScriptInstanceActor.cpp">
+      <Filter>Quelldateien\scripting</Filter>
+    </ClCompile>
+    <ClCompile Include="src\scripting\InputActions.cpp">
+      <Filter>Quelldateien\scripting</Filter>
+    </ClCompile>
+    <ClCompile Include="src\scripting\SaveStore.cpp">
+      <Filter>Quelldateien\scripting</Filter>
+    </ClCompile>
+    <ClCompile Include="src\scripting\ProjectScripts.cpp">
+      <Filter>Quelldateien\scripting</Filter>
+    </ClCompile>
+    <ClCompile Include="src\editor\ScriptInspector.cpp">
+      <Filter>Quelldateien\editor</Filter>
+    </ClCompile>
     <ClCompile Include="src\tools\AABB.cpp">
       <Filter>Quelldateien\tools</Filter>
     </ClCompile>
@@ -513,6 +633,21 @@
       <Filter>Quelldateien\tools</Filter>
     </ClCompile>
     <ClCompile Include="src\tools\AudioManager.cpp">
+      <Filter>Quelldateien\tools</Filter>
+    </ClCompile>
+    <ClCompile Include="src\tools\PlayCameras.cpp">
+      <Filter>Quelldateien\tools</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ui\GameUI.cpp">
+      <Filter>Quelldateien\tools</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ui\GameUIYaml.cpp">
+      <Filter>Quelldateien\tools</Filter>
+    </ClCompile>
+    <ClCompile Include="src\tools\PlaySceneAssets.cpp">
+      <Filter>Quelldateien\tools</Filter>
+    </ClCompile>
+    <ClCompile Include="src\tools\SceneObjectIds.cpp">
       <Filter>Quelldateien\tools</Filter>
     </ClCompile>
     <ClCompile Include="src\tools\Camera.cpp">
@@ -524,6 +659,9 @@
     <ClCompile Include="src\tools\Logger.cpp">
       <Filter>Quelldateien\tools</Filter>
     </ClCompile>
+    <ClCompile Include="src\tools\GroundNavigation.cpp">
+      <Filter>Quelldateien\tools</Filter>
+    </ClCompile>
     <ClCompile Include="src\tools\PathFinder.cpp">
       <Filter>Quelldateien\tools</Filter>
     </ClCompile>
@@ -531,6 +669,9 @@
       <Filter>Quelldateien\tools</Filter>
     </ClCompile>
     <ClCompile Include="src\tools\Tools.cpp">
+      <Filter>Quelldateien\tools</Filter>
+    </ClCompile>
+    <ClCompile Include="src\tools\PrefabAssets.cpp">
       <Filter>Quelldateien\tools</Filter>
     </ClCompile>
     <ClCompile Include="src\tools\YamlParser.cpp">
@@ -602,6 +743,18 @@
     <ClCompile Include="src\vulkan\VkRenderer.cpp">
       <Filter>Quelldateien\vulkan</Filter>
     </ClCompile>
+    <ClCompile Include="src\vulkan\VkRendererPlayScenes.cpp">
+      <Filter>Quelldateien\vulkan</Filter>
+    </ClCompile>
+    <ClCompile Include="src\vulkan\VkRendererPrefabs.cpp">
+      <Filter>Quelldateien\vulkan</Filter>
+    </ClCompile>
+    <ClCompile Include="src\vulkan\GameUIRenderer.cpp">
+      <Filter>Quelldateien\vulkan</Filter>
+    </ClCompile>
+    <ClCompile Include="src\vulkan\VkRendererScriptDebug.cpp">
+      <Filter>Quelldateien\vulkan</Filter>
+    </ClCompile>
     <ClCompile Include="src\window\Window.cpp">
       <Filter>Quelldateien\window</Filter>
     </ClCompile>
@@ -631,6 +784,18 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <None Include="src\scripting\ScriptBuild.targets">
+      <Filter>Ressourcendateien</Filter>
+    </None>
+    <None Include="src\scripting\ScriptModuleEntry.cpp">
+      <Filter>Ressourcendateien</Filter>
+    </None>
+    <None Include="src\scripting\templates\ScriptTemplate.h">
+      <Filter>Ressourcendateien</Filter>
+    </None>
+    <None Include="src\scripting\templates\ScriptTemplate.cpp.in">
+      <Filter>Ressourcendateien</Filter>
+    </None>
     <None Include="shader\assimp.vert">
       <Filter>shader</Filter>
     </None>
@@ -644,6 +809,18 @@
       <Filter>shader</Filter>
     </None>
     <None Include="shader\assimp_level.vert">
+      <Filter>shader</Filter>
+    </None>
+    <None Include="shader\game_ui.vert">
+      <Filter>shader</Filter>
+    </None>
+    <None Include="shader\game_ui.frag">
+      <Filter>shader</Filter>
+    </None>
+    <None Include="shader\game_ui.vert.spv">
+      <Filter>shader</Filter>
+    </None>
+    <None Include="shader\game_ui.frag.spv">
       <Filter>shader</Filter>
     </None>
     <None Include="shader\assimp_scene.glsl">

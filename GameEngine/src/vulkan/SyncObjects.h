@@ -8,5 +8,6 @@
 class SyncObjects {
   public:
     static bool init(VkRenderData &renderData);
+    static bool resetPresentation(VkRenderData&);
     static void cleanup(VkRenderData &renderData);
 };

@@ -1,0 +1,1648 @@
+Analysiere meine bestehende Game Engine und erweitere das bereits
+vorhandene native C++-Scripting-System zu einer umfangreichen,
+modularen Gameplay-Scripting-API.
+
+ZIEL
+
+Es soll möglich sein, vollständige Spiele überwiegend durch native
+C++-Scripts zu entwickeln, ohne für jede neue Spielmechanik den
+Quellcode der Game Engine verändern zu müssen.
+
+Die Game Engine verwendet unter anderem:
+
+- C++
+- Vulkan
+- GLFW
+- GLM
+- Dear ImGui
+- PhysX
+- Miniaudio
+- Visual Studio 2022
+- MSBuild
+- Native C++-Script-DLLs
+
+Das bestehende Scripting-System darf nicht vollständig ersetzt werden.
+Erweitere die vorhandene Architektur und verwende bereits vorhandene
+Engine-Funktionen, Datenstrukturen und Schnittstellen.
+
+Analysiere insbesondere:
+
+src/scripting/
+src/editor/
+src/vulkan/
+src/tools/
+src/model/
+projects/
+
+sowie:
+
+ScriptComponent.h
+ScriptBehaviour.h
+ScriptContext
+ScriptHost
+ScriptRuntime
+ScriptRegistry
+ScriptTypes
+ScriptModule
+ScriptModuleEntry
+ScriptInstanceActor
+ScriptSerialization
+ProjectScripts
+VisualStudioScripts
+ScriptingTests.cpp
+SCRIPTING.md
+
+Berücksichtige auch alle weiteren Dateien, welche für die Umsetzung
+der folgenden Anforderungen relevant sind.
+
+
+==========================================================
+PHASE 1: MODULARE SCRIPTING-API
+==========================================================
+
+Erweitere ScriptContext zu einer modular aufgebauten Scripting-API.
+
+Vermeide es, sämtliche zukünftigen Funktionen unmittelbar in
+ScriptContext unterzubringen.
+
+Die zukünftige Schnittstelle soll beispielsweise folgendermaßen
+aufgebaut sein:
+
+context.Transform()
+context.GameObject()
+context.Scene()
+context.Physics()
+context.Input()
+context.Audio()
+context.Animation()
+context.Camera()
+context.UI()
+context.Navigation()
+context.Events()
+context.Timer()
+context.Rendering()
+context.SaveData()
+context.Debug()
+
+Entwickle geeignete API-Klassen oder leichtgewichtige Wrapper,
+welche über die bestehende ScriptHost-Schnittstelle mit der
+Game Engine kommunizieren.
+
+Anforderungen:
+
+- Erhalte die Kompatibilität mit bereits bestehenden Scripts.
+- Bestehende Methoden wie context.GetActorLocation(),
+  context.SetActorLocation() und context.PlaySound() sollen
+  weiterhin funktionieren.
+- Vermeide doppelte Implementierungen.
+- Bestehende Methoden können intern an die neue modulare API
+  weiterleiten.
+- Verwende keine direkten Renderer-, PhysX- oder Audio-Pointer
+  innerhalb öffentlicher Script-Schnittstellen.
+- Berücksichtige die Lebensdauer von ScriptContext und API-Wrappern.
+- Berücksichtige die ABI-Kompatibilität zwischen Script-DLL
+  und Game Engine.
+- Erhöhe ModuleApiVersion bei inkompatiblen Änderungen.
+- Verwende die bestehende ScriptRegistry und ScriptHost-Architektur.
+
+
+==========================================================
+PHASE 2: GAMEOBJECT-API
+==========================================================
+
+Erweitere den Zugriff auf das eigene und auf andere GameObjects.
+
+Implementiere nach Möglichkeit folgende Funktionen:
+
+- Self()
+- Exists(id)
+- FindGameObject(name)
+- FindGameObjects(name)
+- FindGameObjectWithTag(tag)
+- FindGameObjectsWithTag(tag)
+- GetGameObjectName(id)
+- SetGameObjectName(id, name)
+- GetLocation(id)
+- SetLocation(id, position)
+- GetRotation(id)
+- SetRotation(id, rotation)
+- GetScale(id)
+- SetScale(id, scale)
+- GetDistanceTo(id)
+- GetDirectionTo(id)
+- GetParent(id)
+- GetChildren(id)
+- SetParent(id, parentId)
+- SetActive(id, active)
+- IsActive(id)
+- Clone(id)
+- Destroy(id)
+- Destroy(id, delay)
+
+Ergänze außerdem Funktionen für GameObject-Komponenten:
+
+- HasComponent(id, componentType)
+- IsComponentEnabled(id, componentType)
+- SetComponentEnabled(id, componentType, enabled)
+
+Verwende sichere Handles beziehungsweise die bereits vorhandenen
+GameObject-IDs.
+
+Unterstütze insbesondere:
+
+- Zugriff auf andere GameObjects
+- Zugriff auf deren Transformationen
+- Zugriff auf deren Variablen
+- Aktivieren und Deaktivieren
+- Umbenennen
+- Verändern der Hierarchie
+- Duplizieren von GameObjects
+
+Änderungen an der Szene müssen an sicheren Synchronisationspunkten
+durchgeführt werden.
+
+Ein GameObject darf nicht unmittelbar gelöscht werden, wenn dadurch
+gerade laufende Script-Callbacks, Iteratoren oder Referenzen ungültig
+werden würden.
+
+Berücksichtige den Unterschied zwischen persistenten Objekt-IDs
+im Editor und temporären Handles einer Play-Sitzung.
+
+
+==========================================================
+PHASE 3: TAGS UND LAYER
+==========================================================
+
+Implementiere ein Tag- und Layer-System für GameObjects.
+
+Beispielhafte Tags:
+
+- Player
+- Enemy
+- NPC
+- Vehicle
+- Collectible
+- Environment
+
+Ergänze den Inspector um geeignete Einstellungen für:
+
+- Tag
+- Layer
+- Aktivierungszustand
+
+Ermögliche die Verwaltung von Tags und Layern über die
+Project Settings.
+
+Erweitere die Scripting-API um:
+
+- GetTag(id)
+- SetTag(id, tag)
+- CompareTag(id, tag)
+- FindGameObjectWithTag(tag)
+- FindGameObjectsWithTag(tag)
+- GetLayer(id)
+- SetLayer(id, layer)
+
+Verwende Layer insbesondere für:
+
+- PhysX-Kollisionsfilter
+- Raycasts
+- Shape-Casts
+- Sichtbarkeitsfilter
+- Gameplay-Abfragen
+
+Tags und Layer müssen mit den Szenen gespeichert und geladen werden.
+
+Bestehende Szenendateien ohne diese Eigenschaften müssen weiterhin
+geladen werden können.
+
+
+==========================================================
+PHASE 4: TRANSFORM-API
+==========================================================
+
+Erweitere die bestehende Transform-API.
+
+Implementiere nach Möglichkeit:
+
+- GetPosition()
+- SetPosition(position)
+- GetRotation()
+- SetRotation(rotation)
+- GetScale()
+- SetScale(scale)
+- GetLocalPosition()
+- SetLocalPosition(position)
+- GetLocalRotation()
+- SetLocalRotation(rotation)
+- GetForward()
+- GetRight()
+- GetUp()
+- Translate()
+- Rotate()
+- MoveForward(distance)
+- MoveBackward(distance)
+- MoveRight(distance)
+- MoveLeft(distance)
+- MoveUp(distance)
+- MoveDown(distance)
+- LookAt(position)
+- LookAt(gameObjectId)
+- TransformDirection(direction)
+- InverseTransformDirection(direction)
+- TransformPoint(position)
+- InverseTransformPoint(position)
+
+Unterstütze lokale Transformationen und Welttransformationen.
+
+Berücksichtige die vorhandene GameObject-Hierarchie und
+Parent-Child-Transformationen.
+
+Verwende intern nach Möglichkeit Quaternionen für geeignete
+Rotationsoperationen, ohne bestehende Euler-basierte Einstellungen
+im Inspector unbrauchbar zu machen.
+
+Berücksichtige die vorhandene PhysX-Integration.
+
+Dynamische PhysX-Körper dürfen nicht durch unkontrollierte direkte
+Transformationsänderungen aus der Physiksimulation herausgelöst werden.
+
+Implementiere geeignete Schnittstellen für kinematische Bewegung
+und explizites Teleportieren, sofern erforderlich.
+
+
+==========================================================
+PHASE 5: KOMMUNIKATION ZWISCHEN SCRIPTS
+==========================================================
+
+Implementiere ein allgemeines Gameplay-Ereignissystem.
+
+Scripts sollen untereinander kommunizieren können, ohne direkte
+Pointer auf andere native Script-Instanzen speichern zu müssen.
+
+Beispiel:
+
+context.Events().Emit("PlayerDied");
+
+context.Events().Send(enemyId, "TakeDamage", 25);
+
+Unterstütze:
+
+- Globale Ereignisse
+- Ereignisse an bestimmte GameObjects
+- Ereignisse an GameObjects mit bestimmten Tags
+- Optionale Ereignisparameter
+- Typisierte Ereignisparameter
+- Registrierung für bestimmte Ereignisse
+
+Erweitere ScriptBehaviour um einen geeigneten Callback:
+
+virtual void OnEvent(
+    ScriptContext& context,
+    const ScriptEvent& event
+) {}
+
+Beispielhafte Verwendung:
+
+void Script_Healthcheck::OnEvent(
+    scripting::ScriptContext& context,
+    const scripting::ScriptEvent& event) {
+
+    if (event.name == "TakeDamage") {
+
+        int damage = event.GetValue<int>().value_or(0);
+
+        int health =
+            context.GetVariable<int>("Health").value_or(0);
+
+        health = std::max(0, health - damage);
+
+        context.SetVariable("Health", health);
+
+        if (health == 0) {
+            context.Events().Emit("PlayerDied");
+        }
+    }
+}
+
+Verwende nach Möglichkeit das vorhandene ScriptValue-System
+für Ereignisparameter.
+
+Erweitere dieses bei Bedarf um weitere sichere Datentypen.
+
+Verhindere:
+
+- Endlose rekursive Ereignisketten
+- Zugriffe auf bereits zerstörte GameObjects
+- Ungültige Script-Instanzen
+- Ereignisse an entladene Script-DLLs
+
+Verwende eine geeignete Event Queue und sichere
+Dispatch-Zeitpunkte.
+
+
+==========================================================
+PHASE 6: PREFAB-SYSTEM
+==========================================================
+
+Implementiere ein Prefab-System für wiederverwendbare GameObjects.
+
+Die vorhandene Spawn-Funktion soll weiterhin unterstützt werden.
+
+Ein Prefab soll nicht nur ein Modell enthalten, sondern nach
+Möglichkeit folgende Eigenschaften speichern:
+
+- Name
+- Tag
+- Layer
+- Modellreferenz
+- Transformation
+- Materialien
+- PhysX-Einstellungen
+- Collider
+- Audioquellen
+- Animationseinstellungen
+- Script-Komponenten
+- Script-Properties
+- GameObject-Variablen
+- Untergeordnete GameObjects
+
+Beispielhafte Verzeichnisstruktur:
+
+projects/<Project>/Assets/Prefabs/
+
+Implementiere im Editor:
+
+- Create Prefab
+- Create Prefab from GameObject
+- Instantiate Prefab
+- Apply Prefab Changes
+- Revert Prefab Changes
+- Unpack Prefab
+- Drag and Drop eines Prefabs in die Hierarchy
+- Drag and Drop eines Prefabs in den Viewport, sofern die
+  vorhandene Editor-Architektur dies ermöglicht.
+
+Erweitere das Project-Fenster um einen geeigneten Prefab-Dateityp.
+
+Die Scripting-API soll beispielsweise Folgendes ermöglichen:
+
+auto enemy = context.Instantiate(
+    "Enemy.prefab",
+    glm::vec3(10.0f, 0.0f, 5.0f)
+);
+
+Implementiere:
+
+- Instantiate(prefab)
+- Instantiate(prefab, position)
+- Instantiate(prefab, position, rotation)
+- Instantiate(prefab, position, rotation, parentId)
+
+Unterstütze stabile Asset-Referenzen anstelle ausschließlich
+fest codierter absoluter Dateipfade.
+
+Beim Instanziieren müssen die notwendigen Komponenten erzeugt
+und korrekt initialisiert werden.
+
+Script-Lifecycle-Methoden dürfen erst ausgeführt werden, nachdem
+die Instanz und ihre erforderlichen Komponenten vollständig
+initialisiert wurden.
+
+Verwende nach Möglichkeit das bereits vorhandene
+Serialisierungssystem der Game Engine.
+
+Implementiere zunächst einfache Prefabs und Prefab-Instanzen.
+Komplexe Prefab-Varianten und mehrstufige Override-Systeme
+können anschließend ergänzt werden.
+
+
+==========================================================
+PHASE 7: PHYSX-SCRIPTING-API
+==========================================================
+
+Erweitere die vorhandene PhysX-Scripting-API.
+
+Vorhandene Funktionen wie AddForce(), SetVelocity(),
+GetVelocity() und Raycast() müssen erhalten bleiben.
+
+Ergänze nach Möglichkeit:
+
+- AddImpulse()
+- AddTorque()
+- GetAngularVelocity()
+- SetAngularVelocity()
+- GetMass()
+- SetMass()
+- GetLinearDamping()
+- SetLinearDamping()
+- GetAngularDamping()
+- SetAngularDamping()
+- SetGravityEnabled()
+- IsGravityEnabled()
+- SetKinematic()
+- IsKinematic()
+- SetCollisionEnabled()
+- IsCollisionEnabled()
+- IsGrounded()
+- Teleport()
+- MoveKinematic()
+- WakeUp()
+- Sleep()
+- IsSleeping()
+
+Implementiere erweiterte PhysX-Abfragen:
+
+- Raycast()
+- RaycastAll()
+- SphereCast()
+- CapsuleCast()
+- BoxCast()
+- OverlapSphere()
+- OverlapBox()
+- OverlapCapsule()
+
+Unterstütze Filter für:
+
+- Layer
+- Tags, sofern sinnvoll
+- Trigger
+- Statische Körper
+- Dynamische Körper
+- Eigenes GameObject
+
+Die PhysX-Abfragen sollen nach Möglichkeit auch Levelmeshes
+und die verschiedenen vorhandenen Collider-Typen berücksichtigen.
+
+Erweitere das Kollisionsereignissystem um:
+
+OnCollisionEnter(context, collision)
+OnCollisionStay(context, collision)
+OnCollisionExit(context, collision)
+
+OnTriggerEnter(context, trigger)
+OnTriggerStay(context, trigger)
+OnTriggerExit(context, trigger)
+
+Erhalte die bestehende OnContact()-Funktionalität.
+
+Vermeide, dass bestehende Scripts durch die neuen Ereignisse
+unbeabsichtigt doppelt ausgeführt werden.
+
+Collision-Daten sollen, sofern von PhysX verfügbar, enthalten:
+
+- ID des anderen GameObjects
+- Kontaktposition
+- Kontaktnormale
+- Relative Geschwindigkeit
+- Impuls
+- Collider-Informationen
+- Information, ob eine Kollision mit dem Level vorliegt
+
+Verarbeite keine Gameplay-Callbacks unmittelbar innerhalb eines
+unsicheren PhysX-internen Simulationscallbacks.
+
+Übertrage Ereignisse stattdessen an geeignete sichere
+Zeitpunkte der ScriptRuntime.
+
+
+==========================================================
+PHASE 8: INPUT-ACTION-SYSTEM
+==========================================================
+
+Erweitere die vorhandene GLFW-Input-API um abstrahierte
+Gameplay-Actions.
+
+Ergänze einen Bereich:
+
+Project Settings > Input
+
+Der Benutzer soll Actions und Achsen konfigurieren können.
+
+Beispiele:
+
+MoveForward
+MoveBackward
+MoveLeft
+MoveRight
+Jump
+Sprint
+Interact
+Attack
+Pause
+
+Unterstütze:
+
+- Tastatur
+- Maus
+- Gamepad
+- Gamepad-Achsen
+- Alternative Tastenbelegungen
+- Deadzones
+- Empfindlichkeit
+- Invertierte Achsen
+
+Erweitere die Scripting-API um:
+
+- IsActionDown(name)
+- IsActionPressed(name)
+- IsActionReleased(name)
+- GetInputAxis(name)
+- GetInputAxis2D(name)
+- GetMousePosition()
+- GetMouseDelta()
+- GetMouseScrollDelta()
+- IsGamepadConnected(index)
+
+Beispiel:
+
+if (context.Input().IsActionPressed("Jump")) {
+    context.Physics().AddImpulse({0, 5, 0});
+}
+
+Erhalte die bestehende GLFW-basierte Eingabe-API.
+
+Speichere die konfigurierten Actions im jeweiligen Spielprojekt.
+
+Berücksichtige, dass Editor-Shortcuts und ImGui-Eingabefelder
+nicht unbeabsichtigt Gameplay-Actions auslösen.
+
+Unterstütze eine korrekte Verarbeitung von Eingabeflanken
+bei mehreren FixedUpdates innerhalb eines Frames.
+
+
+==========================================================
+PHASE 9: TIMER-SYSTEM
+==========================================================
+
+Implementiere ein allgemeines Gameplay-Timer-System.
+
+Scripts sollen zeitgesteuerte Aktionen ausführen können.
+
+Erweitere die API um:
+
+- SetTimer(name, duration, repeat)
+- CancelTimer(name)
+- PauseTimer(name)
+- ResumeTimer(name)
+- ResetTimer(name)
+- IsTimerRunning(name)
+- GetTimerRemaining(name)
+- GetTimerElapsed(name)
+
+Erweitere ScriptBehaviour um:
+
+virtual void OnTimer(
+    ScriptContext& context,
+    std::string_view timerName
+) {}
+
+Beispiel:
+
+context.Timer().SetTimer("SpawnEnemy", 5.0f, true);
+
+void Script_EnemySpawner::OnTimer(
+    scripting::ScriptContext& context,
+    std::string_view timerName) {
+
+    if (timerName == "SpawnEnemy") {
+        context.Instantiate(
+            "Enemy.prefab",
+            context.GetActorLocation()
+        );
+    }
+}
+
+Unterstütze einmalige und wiederholende Timer.
+
+Berücksichtige:
+
+- Pausieren des Spiels
+- Zeitskalierung
+- Löschen eines GameObjects
+- Deaktivieren eines Scripts
+- Stoppen des Play-Modus
+- Szenenwechsel
+- Entladen einer Script-DLL
+
+Speichere keine dauerhaft lebenden Lambda-Funktionen aus
+Script-DLLs, wenn deren sichere Lebensdauer nicht garantiert
+werden kann.
+
+Timers sollen standardmäßig ihrer Script-Instanz beziehungsweise
+ihrem GameObject zugeordnet sein.
+
+
+==========================================================
+PHASE 10: KAMERA-SCRIPTING-API
+==========================================================
+
+Analysiere das vorhandene Kamerasystem.
+
+Erweitere es um eine geeignete Scripting-API für die Kameras
+des eigentlichen Spiels.
+
+Die Editor-Kamera darf dadurch nicht unbeabsichtigt verändert werden.
+
+Implementiere nach Möglichkeit:
+
+- SetActiveCamera(cameraId)
+- GetActiveCamera()
+- GetCameraPosition()
+- SetCameraPosition(position)
+- GetCameraRotation()
+- SetCameraRotation(rotation)
+- SetCameraTarget(gameObjectId)
+- SetCameraFOV(fov)
+- GetCameraFOV()
+- SetCameraDistance(distance)
+- SetCameraOffset(offset)
+- SetCameraType(type)
+- ShakeCamera(intensity, duration)
+- BlendToCamera(cameraId, duration)
+- WorldToScreen(position)
+- ScreenToWorldRay(screenPosition)
+
+Berücksichtige:
+
+- First-Person-Kameras
+- Third-Person-Kameras
+- Frei bewegliche Kameras
+- Perspektivische Kameras
+- Orthografische Kameras
+- Kamerafahrten
+- Zwischensequenzen
+
+Verwende geeignete Interpolation für Kameraübergänge und
+berücksichtige die bestehende Kamerasteuerung.
+
+
+==========================================================
+PHASE 11: AUDIO-SCRIPTING-API
+==========================================================
+
+Erweitere die bestehende Miniaudio- und gegebenenfalls
+Steam-Audio-Integration.
+
+Erhalte die vorhandenen Funktionen:
+
+- PlaySound()
+- StopSound()
+- SetSoundVolume()
+- EmitAudioEvent()
+
+Unterstütze zusätzlich:
+
+- PlayOneShot()
+- PauseSound()
+- ResumeSound()
+- IsSoundPlaying()
+- IsSoundPaused()
+- SetSoundPitch()
+- SetSoundLoop()
+- SetSoundVolume()
+- GetSoundVolume()
+- FadeIn()
+- FadeOut()
+- CrossFade()
+- SetSoundPosition()
+- SetAudioBusVolume()
+- GetAudioBusVolume()
+- SetAudioBusMuted()
+
+Unterscheide klar zwischen:
+
+1. Einer zuvor im Inspector eingerichteten Audioquelle.
+2. Einer Audio-Asset-Referenz, aus welcher ein temporärer
+   Sound erzeugt werden kann.
+
+Beispiele:
+
+context.Audio().Play("DeathSound");
+
+context.Audio().PlayOneShot(
+    "Audio/Sounds/Explosion.ogg"
+);
+
+context.Audio().PlayAtLocation(
+    "Audio/Sounds/Explosion.ogg",
+    position
+);
+
+Berücksichtige:
+
+- 2D-Audio
+- 3D-Audio
+- Musik
+- Soundeffekte
+- Dialoge
+- Audio-Busse
+- Distanzabhängige Lautstärke
+- Stereo-Panning
+- Vorhandene räumliche Audioverarbeitung
+
+Temporäre Audioquellen müssen nach Ende der Wiedergabe korrekt
+freigegeben werden.
+
+Scripts sollen keine direkten Miniaudio- oder Steam-Audio-Pointer
+erhalten.
+
+
+==========================================================
+PHASE 12: ANIMATIONS-API
+==========================================================
+
+Erweitere das vorhandene Animationssystem.
+
+Erhalte die Möglichkeit, Animationen anhand eines Clip-Index
+auszuführen.
+
+Ergänze die Auswahl anhand von Animationsnamen.
+
+Implementiere nach Möglichkeit:
+
+- PlayAnimation(name)
+- PlayAnimation(name, loop)
+- StopAnimation()
+- PauseAnimation()
+- ResumeAnimation()
+- CrossFadeAnimation(name, duration)
+- BlendAnimation()
+- GetCurrentAnimation()
+- GetAnimationProgress()
+- GetAnimationDuration(name)
+- SetAnimationSpeed()
+- SetAnimationTime()
+- IsAnimationPlaying(name)
+- GetBonePosition(name)
+- GetBoneRotation(name)
+- GetBoneTransform(name)
+
+Erweitere den Inspector beziehungsweise den vorhandenen
+Animationseditor um Animation Events.
+
+Es soll möglich sein, einer Animation zu bestimmten Zeitpunkten
+Ereignisse zuzuweisen.
+
+Beispiele:
+
+Footstep
+Attack
+Reload
+Jump
+Death
+AnimationFinished
+
+Erweitere ScriptBehaviour um:
+
+virtual void OnAnimationEvent(
+    ScriptContext& context,
+    const ScriptAnimationEvent& event
+) {}
+
+Beispiel:
+
+void Script_Player::OnAnimationEvent(
+    scripting::ScriptContext& context,
+    const scripting::ScriptAnimationEvent& event) {
+
+    if (event.name == "Footstep") {
+        context.Audio().Play("FootstepSound");
+    }
+}
+
+Berücksichtige:
+
+- Wiederholte Animationen
+- Animationsübergänge
+- Unterschiedliche Animationsgeschwindigkeiten
+- Übersprungene Animationszeitpunkte bei niedriger Framerate
+- Animation Blending
+- Vorhandene Idle-, Walking-, Running- und Action-Mixer
+
+Verhindere unbeabsichtigtes mehrfaches Auslösen eines
+Animation Events.
+
+
+==========================================================
+PHASE 13: SZENEN-API
+==========================================================
+
+Implementiere eine Scripting-API für das Laden und Wechseln
+von Spielszenen.
+
+Unterstütze nach Möglichkeit:
+
+- LoadScene(name)
+- LoadSceneAsync(name)
+- ReloadScene()
+- GetCurrentSceneName()
+- GetSceneLoadingProgress()
+- IsSceneLoaded(name)
+- UnloadScene(name)
+- SetPersistent(gameObjectId, persistent)
+
+Ermögliche:
+
+- Hauptmenüs
+- Levelwechsel
+- Ladebildschirme
+- Neustarten eines Levels
+- Persistente GameObjects
+- Szenenübergreifende Spielmanager
+
+Szenenänderungen dürfen nicht mitten in der Iteration über
+aktive Scripts durchgeführt werden.
+
+Stelle sicher, dass Script-Instanzen, PhysX-Objekte, Audioquellen
+und Vulkan-Ressourcen in der korrekten Reihenfolge freigegeben werden.
+
+Beachte die vorhandene Engine-Architektur und deren Anforderungen
+an Render-Thread und Vulkan-Synchronisation.
+
+Verändere die Editor-Szene und den gespeicherten Projektzustand
+nicht unbeabsichtigt durch Runtime-Szenenwechsel.
+
+Asynchrones Laden soll nur verwendet werden, wenn die vorhandenen
+Asset- und Rendering-Systeme dies sicher unterstützen.
+
+
+==========================================================
+PHASE 14: GAME-UI-SYSTEM UND UI-SCRIPTING
+==========================================================
+
+Analysiere, ob bereits ein Game-UI-System existiert.
+
+Falls noch kein geeignetes Game-UI-System vorhanden ist,
+entwickle ein eigenständiges, in der Spielansicht gerendertes
+UI-System.
+
+Dieses soll unabhängig von den Dear-ImGui-Editorfenstern
+verwendbar sein.
+
+Ergänze nach Möglichkeit folgende UI-Komponenten:
+
+- Canvas
+- Panel
+- Text
+- Bild
+- Button
+- Checkbox
+- Slider
+- ProgressBar
+- TextInput
+- Dropdown
+- ScrollView
+
+Ergänze die Hierarchy und den Inspector um geeignete Funktionen
+zur Erstellung und Bearbeitung von UI-Elementen.
+
+Unterstütze:
+
+- Position
+- Größe
+- Rotation
+- Farbe
+- Transparenz
+- Schriftgröße
+- Schriftart
+- Texturen
+- Anchors
+- Pivot
+- Skalierung bei unterschiedlichen Bildschirmauflösungen
+- Sichtbarkeit
+- Parent-Child-Hierarchie
+
+Erweitere die Scripting-API um:
+
+- SetText(id, text)
+- GetText(id)
+- SetVisible(id, visible)
+- IsVisible(id)
+- SetEnabled(id, enabled)
+- SetProgress(id, progress)
+- GetProgress(id)
+- SetImage(id, asset)
+- SetColor(id, color)
+- SetPosition(id, position)
+- SetSize(id, size)
+- SetValue(id, value)
+- GetValue(id)
+- SetFocus(id)
+
+Ergänze geeignete UI-Events:
+
+OnButtonClick
+OnValueChanged
+OnPointerEnter
+OnPointerExit
+OnSubmit
+
+Beispiel:
+
+context.UI().SetText("HealthText", "75 HP");
+context.UI().SetProgress("HealthBar", 0.75f);
+
+if (health <= 0) {
+    context.UI().SetVisible("GameOverMenu", true);
+}
+
+UI-Referenzen sollen über sichere Handles oder stabile IDs
+angesprochen werden.
+
+
+==========================================================
+PHASE 15: MATERIAL-, LICHT- UND RENDERING-API
+==========================================================
+
+Erweitere die Rendering-Schnittstellen für Gameplay-Scripts.
+
+Scripts sollen geeignete Rendering-Einstellungen verändern
+können, ohne direkt mit Vulkan arbeiten zu müssen.
+
+Implementiere nach Möglichkeit:
+
+Materialien:
+
+- GetMaterial()
+- SetMaterial()
+- SetMaterialColor()
+- GetMaterialColor()
+- SetMaterialFloat()
+- SetMaterialVector()
+- SetMaterialTexture()
+- SetRoughness()
+- SetMetallic()
+- SetEmissionColor()
+- SetEmissionStrength()
+- SetOpacity()
+
+Modelle:
+
+- SetVisible()
+- IsVisible()
+- SetCastShadow()
+- SetReceiveShadow()
+- SetModel()
+
+Licht:
+
+- SetLightEnabled()
+- SetLightColor()
+- SetLightIntensity()
+- SetLightRange()
+- SetLightDirection()
+- GetLightIntensity()
+- GetLightColor()
+
+Umgebung:
+
+- SetExposure()
+- SetFogEnabled()
+- SetFogDensity()
+- SetFogColor()
+- SetSkybox()
+- SetAmbientLight()
+- SetTimeOfDay(), sofern ein entsprechendes System implementiert ist.
+
+Setze nur Funktionen um, welche durch die vorhandenen Renderer-
+und Materialsysteme sinnvoll unterstützt werden können.
+
+Falls wichtige Voraussetzungen fehlen, implementiere diese
+zunächst als eigenständige Engine-Funktionalität.
+
+Berücksichtige:
+
+- Vulkan-Ressourcenlebensdauer
+- Descriptor-Set-Aktualisierungen
+- Frames in Flight
+- Command-Buffer-Synchronisation
+- Thread-Sicherheit
+- Vorhandene Materialinstanzen
+
+Änderungen pro GameObject sollen nicht unbeabsichtigt sämtliche
+anderen GameObjects mit demselben Modell oder Material verändern.
+
+Verwende bei Bedarf Materialinstanzen.
+
+
+==========================================================
+PHASE 16: NAVIGATION UND KÜNSTLICHE INTELLIGENZ
+==========================================================
+
+Implementiere ein geeignetes Navigationssystem für NPCs
+und andere GameObjects.
+
+Analysiere zunächst, ob für die aktuelle Game Engine ein
+NavMesh-basiertes System, ein Grid-basiertes System oder eine
+andere Navigationsarchitektur sinnvoller ist.
+
+Berücksichtige:
+
+- Levelmeshes
+- Statische Hindernisse
+- Dynamische Hindernisse
+- PhysX-Collider
+- Unterschiedliche Agentengrößen
+- Begehbare Flächen
+- Gefälle
+- Stufen
+- Hindernisse
+- Dreidimensionale Umgebung
+
+Prüfe, ob Recast und Detour sinnvoll eingesetzt werden können.
+
+Alternativ kann ein bestehendes oder eigenes geeignetes
+Pfadfindungssystem verwendet werden.
+
+Entwickle eine Navigationskomponente, welche im Inspector
+konfiguriert werden kann.
+
+Beispielhafte Eigenschaften:
+
+- Agent Radius
+- Agent Height
+- Movement Speed
+- Acceleration
+- Angular Speed
+- Stopping Distance
+- Maximum Slope
+- Obstacle Avoidance
+
+Erweitere die Scripting-API um:
+
+- SetDestination(position)
+- GetDestination()
+- FindPath(start, end)
+- GetCurrentPath()
+- HasPath()
+- IsPathPending()
+- HasReachedDestination()
+- SetSpeed()
+- SetStoppingDistance()
+- GetRemainingDistance()
+- Stop()
+- Resume()
+- SetNavigationEnabled()
+- IsNavigationEnabled()
+
+Beispiel:
+
+auto player = context.FindGameObject("Player");
+
+if (context.Exists(player)) {
+
+    auto position =
+        context.GameObject().GetLocation(player);
+
+    context.Navigation().SetDestination(position);
+    context.Navigation().SetSpeed(3.0f);
+}
+
+Implementiere außerdem eine geeignete Debug-Visualisierung
+des Navigationssystems:
+
+- Navigationsflächen
+- Hindernisse
+- Pfade
+- Wegpunkte
+- Agenten
+- Zielpositionen
+
+Berücksichtige die vorhandene Vulkan-Debug-Rendering-Architektur.
+
+Vermeide unnötige Neuberechnungen identischer Pfade in jedem Frame.
+
+Größere Pfadberechnungen sollen den Render-Thread nach
+Möglichkeit nicht blockieren.
+
+
+==========================================================
+PHASE 17: SPIELSTAND- UND SPEICHER-API
+==========================================================
+
+Implementiere eine projektbezogene API zur Speicherung
+persistenter Spieldaten.
+
+Die vorhandenen GameObject-Variablen und Script-Properties
+sollen weiterhin ihren bisherigen Lifecycle behalten.
+
+Implementiere ein davon unabhängiges SaveGame-System.
+
+Unterstütze mindestens:
+
+- bool
+- int
+- float
+- double, sofern sinnvoll
+- string
+- vec2
+- vec3
+- vec4
+
+Erweitere die Scripting-API um:
+
+- Set<T>(name, value)
+- Get<T>(name)
+- Exists(name)
+- Remove(name)
+- Clear()
+- Save(slotName)
+- Load(slotName)
+- DeleteSave(slotName)
+- GetSaveSlots()
+
+Beispiel:
+
+context.SaveData().Set<int>("Level", 5);
+context.SaveData().Set<int>("Coins", 250);
+
+context.SaveData().Set<glm::vec3>(
+    "PlayerPosition",
+    context.GetActorLocation()
+);
+
+context.SaveData().Save("Slot01");
+
+Unterstütze mehrere Spielstände beziehungsweise Save Slots.
+
+Speichere nur explizit zur Persistenz ausgewählte Daten.
+
+Verwende keine temporären Runtime-Handles als dauerhafte
+GameObject-Referenzen.
+
+Ergänze eine SaveGame-Formatversion für zukünftige Änderungen.
+
+Fehlgeschlagene Speichervorgänge dürfen vorhandene,
+funktionierende Spielstände nicht beschädigen.
+
+Verhindere ungültige Dateipfade und das Verlassen des
+vorgesehenen SaveGame-Verzeichnisses.
+
+
+==========================================================
+PHASE 18: DEBUG-SCRIPTING-API
+==========================================================
+
+Erweitere die vorhandene Engine-Konsole und
+Debug-Rendering-Funktionalität.
+
+Implementiere:
+
+- Log(message)
+- LogWarning(message)
+- LogError(message)
+- LogInfo(message)
+
+Debug-Zeichnungen:
+
+- DrawLine(start, end, color, duration)
+- DrawRay(origin, direction, color, duration)
+- DrawSphere(position, radius, color, duration)
+- DrawBox(position, size, rotation, color, duration)
+- DrawCapsule(position, radius, height, color, duration)
+- DrawPoint(position, color, duration)
+- DrawArrow(start, end, color, duration)
+- DrawText(position, text, color, duration)
+
+Unterstütze:
+
+- Darstellung für einen einzelnen Frame
+- Darstellung für eine bestimmte Zeit
+- Optionale Depth-Test-Einstellungen
+- Debug-Kategorien
+- Aktivieren und Deaktivieren der Debug-Darstellung
+
+Verwende vorhandene Debug-Meshes, Vertex-Buffer,
+Bounding-Volume-Visualisierungen und Vulkan-Pipelines,
+sofern diese geeignet sind.
+
+Ergänze einen Bereich im Editor, in welchem
+Script-Debug-Zeichnungen ein- und ausgeblendet werden können.
+
+Verhindere, dass bei Debug-Zeichnungen in jedem Frame
+unnötig neue Vulkan-Ressourcen erstellt werden.
+
+
+==========================================================
+PHASE 19: SCRIPT-LIFECYCLE
+==========================================================
+
+Erweitere den bestehenden Lifecycle optional um:
+
+OnAwake()
+OnStart()
+OnEnable()
+OnUpdate()
+OnFixedUpdate()
+OnLateUpdate()
+OnDisable()
+OnDestroy()
+
+Zusätzlich:
+
+OnEvent()
+OnTimer()
+OnContact()
+OnCollisionEnter()
+OnCollisionStay()
+OnCollisionExit()
+OnTriggerEnter()
+OnTriggerStay()
+OnTriggerExit()
+OnAnimationEvent()
+
+Implementiere eine klar dokumentierte Ausführungsreihenfolge.
+
+Eine mögliche Reihenfolge ist:
+
+1. GameObject- und Komponenteninitialisierung
+2. OnAwake
+3. OnEnable
+4. OnStart
+5. OnFixedUpdate und Physiksimulation
+6. Verarbeitung von Kollisionen und Triggern
+7. OnUpdate
+8. Verarbeitung von Gameplay-Ereignissen und Timern
+9. OnLateUpdate
+10. Kameras und Rendering
+
+Passe diese Reihenfolge an die tatsächlich vorhandene
+Engine-Architektur an.
+
+Verändere die bisherige Lifecycle-Semantik nicht unbemerkt.
+
+Berücksichtige:
+
+- Starten und Stoppen des Play-Modus
+- Pausieren und Fortsetzen
+- Aktivieren und Deaktivieren von GameObjects
+- Aktivieren und Deaktivieren von Script-Komponenten
+- Dynamisches Erstellen von GameObjects
+- Dynamisches Löschen von GameObjects
+- Szenenwechsel
+- Projektwechsel
+- Beenden der Game Engine
+- Entladen und Neuladen von Script-DLLs
+
+OnDestroy darf nur für entsprechend initialisierte
+Script-Instanzen und nicht mehrfach ausgeführt werden.
+
+Alle Script-Instanzen müssen zerstört werden, bevor ihre
+DLL entladen wird.
+
+Führe zunächst kein vollständiges Hot Reload laufender
+nativer Script-Instanzen im Play-Modus ein.
+
+
+==========================================================
+PHASE 20: TIME- UND GAMEPLAY-UTILITIES
+==========================================================
+
+Implementiere ergänzend eine geeignete Zeit-API.
+
+Unterstütze nach Möglichkeit:
+
+- GetDeltaTime()
+- GetFixedDeltaTime()
+- GetUnscaledDeltaTime()
+- GetGameTime()
+- GetRealTime()
+- GetTimeScale()
+- SetTimeScale()
+- PauseGame()
+- ResumeGame()
+- IsGamePaused()
+
+Berücksichtige Zeitlupen-Effekte, Pausenmenüs und Timer.
+
+Ergänze bei Bedarf weitere Gameplay-Hilfsfunktionen für:
+
+- Zufallszahlen mit optional reproduzierbarem Seed
+- Distanzberechnungen
+- Interpolation
+- Winkelberechnungen
+- Richtungsermittlung
+
+Verwende bereits vorhandene GLM- und C++-Standardbibliotheks-
+Funktionen, anstatt diese unnötig neu zu implementieren.
+
+
+==========================================================
+PHASE 21: SCRIPT-PROPERTY-SYSTEM ERWEITERN
+==========================================================
+
+Erweitere das vorhandene ScriptValue- und Property-System
+um geeignete zusätzliche Datentypen.
+
+Prüfe die Unterstützung von:
+
+- bool
+- int
+- float
+- double
+- string
+- glm::vec2
+- glm::vec3
+- glm::vec4
+- Color
+- Quaternion
+- Enum
+- GameObjectReference
+- PrefabReference
+- SceneReference
+- AudioAssetReference
+- ModelAssetReference
+- MaterialAssetReference
+- TextureAssetReference
+
+Verwende für GameObject- und Asset-Referenzen geeignete,
+sichere und serialisierbare Referenztypen.
+
+Erweitere das bestehende SCRIPT_PROPERTY-Makro beziehungsweise
+dessen Property-Metadaten.
+
+Beispielhafte gewünschte Property-Deklarationen:
+
+SCRIPT_PROPERTY(float, MovementSpeed, 5.0f)
+
+SCRIPT_PROPERTY(int, Health, 100)
+
+SCRIPT_PROPERTY(bool, CanJump, true)
+
+SCRIPT_PROPERTY(glm::vec3, SpawnPosition, glm::vec3(0))
+
+Unterstütze im Inspector geeignete Bearbeitungsmöglichkeiten:
+
+- Checkboxen
+- Inputfelder
+- Slider
+- ComboBoxen
+- Color Picker
+- Enum-Auswahl
+- GameObject-Auswahl
+- Asset-Auswahl
+- Drag and Drop von Assets und GameObjects
+
+Erhalte bestehende serialisierte Properties und
+Property-Overrides.
+
+Verändere die Reihenfolge bereits serialisierter Typ-Tokens
+nicht unbedacht.
+
+Berücksichtige alle erforderlichen ABI- und
+Serialisierungsänderungen.
+
+
+==========================================================
+PHASE 22: BEISPIEL-SCRIPTS
+==========================================================
+
+Erstelle nach Abschluss der jeweiligen API-Erweiterungen
+geeignete Beispiel-Scripts im Demo-Projekt.
+
+Beispiele:
+
+PlayerMovement
+ThirdPersonCamera
+Healthcheck
+DamageDealer
+EnemyAI
+EnemySpawner
+Collectible
+HealthPotion
+DoorTrigger
+MovingPlatform
+Projectile
+AudioManager
+DayNightCycle
+GameManager
+SaveGameManager
+UIHealthbar
+
+Die Scripts sollen die neuen APIs demonstrieren und als
+Vorlagen für zukünftige Spiele dienen.
+
+Verwende ausschließlich tatsächlich implementierte und
+funktionsfähige API-Funktionen.
+
+Erstelle keine Beispiel-Scripts, welche zwar syntaktisch
+plausibel aussehen, aber aufgrund fehlender Engine-Funktionen
+nicht kompiliert oder ausgeführt werden können.
+
+Erhalte vorhandene Demo-Scripts und Dateien, sofern keine
+notwendige Migration erforderlich ist.
+
+
+==========================================================
+PHASE 23: TESTS UND DOKUMENTATION
+==========================================================
+
+Erweitere die bestehenden Scripting-Tests.
+
+Teste insbesondere:
+
+- Bestehende Script-Kompatibilität
+- Neue GameObject-API
+- Tags und Layer
+- Transformationsfunktionen
+- Parent-Child-Hierarchie
+- Prefab-Erstellung
+- Prefab-Instanziierung
+- Script-Kommunikation
+- Ereignisparameter
+- Dynamisches Spawn und Destroy
+- PhysX-Abfragen
+- Kollisionen und Trigger
+- Timer
+- Input-Actions
+- Navigation
+- Animation Events
+- UI-Events
+- Audioquellen
+- Spielstände
+- Serialisierung
+- Szenenwechsel
+- Script-Lifecycle
+- DLL-Reload
+- Fehlgeschlagene Script-Komponenten
+
+Teste auch ungültige Eingaben und Randfälle.
+
+Insbesondere:
+
+- Nicht vorhandene GameObjects
+- Ungültige Handles
+- Bereits gelöschte GameObjects
+- Nicht vorhandene Assets
+- Fehlende Script-Properties
+- Falsche Property-Datentypen
+- Fehlgeschlagene Asset-Ladevorgänge
+- Fehlgeschlagene Builds
+- Szenen ohne bestimmte Komponenten
+
+Führe nach Möglichkeit aus:
+
+tests/RunScriptingTests.cmd
+
+Kompiliere die Game Engine mit Visual Studio 2022
+beziehungsweise MSBuild.
+
+Dokumentiere sämtliche neuen Scripting-Funktionen.
+
+Aktualisiere insbesondere:
+
+SCRIPTING.md
+
+Erstelle zusätzlich bei Bedarf:
+
+docs/ScriptingAPI.md
+docs/GameObjectAPI.md
+docs/PhysicsAPI.md
+docs/PrefabSystem.md
+docs/NavigationAPI.md
+docs/InputSystem.md
+docs/GameUI.md
+
+Die Dokumentation soll enthalten:
+
+- Funktionsbeschreibung
+- Parameter
+- Rückgabewert
+- Fehlerverhalten
+- Voraussetzungen
+- Beispielcode
+- Lifecycle-Beschränkungen
+- Thread-Sicherheitsanforderungen
+
+Verwende außerdem aussagekräftige Doxygen-Kommentare
+in den öffentlichen API-Headern.
+
+
+==========================================================
+ALLGEMEINE ANFORDERUNGEN
+==========================================================
+
+1. Analysiere zunächst vollständig die vorhandene Engine-
+   Architektur und alle relevanten Systeme.
+
+2. Erstelle vor der Implementierung einen konkreten Plan.
+
+3. Prüfe, welche vorgeschlagenen Funktionen bereits vorhanden
+   sind. Implementiere keine redundanten Funktionen.
+
+4. Verwende die vorhandene Projektstruktur und
+   Namenskonventionen.
+
+5. Erhalte bestehende Funktionen und die Kompatibilität
+   mit vorhandenen Scripts und Szenendateien.
+
+6. Verändere Rendering, PhysX, Audio und Animation nur so weit,
+   wie dies für die jeweilige API-Erweiterung erforderlich ist.
+
+7. Verwende RAII und sichere Ressourcenverwaltung.
+
+8. Vermeide Memory Leaks, Dangling Pointer und ungültige
+   Iteratoren.
+
+9. Verwende stabile IDs und sichere Runtime-Handles.
+
+10. Vermeide blockierende Operationen im Render-Thread.
+
+11. Berücksichtige Multithreading und notwendige
+    Synchronisationspunkte.
+
+12. Berücksichtige die Lebensdauer von Vulkan-Ressourcen.
+
+13. Berücksichtige die Lebensdauer von PhysX-Ressourcen.
+
+14. Berücksichtige die Lebensdauer nativer Script-DLLs.
+
+15. Vermeide Funktionspointer oder Callback-Referenzen auf
+    bereits entladene DLLs.
+
+16. Verwende keine ungeschützten Engine-Pointer in der
+    öffentlichen Scripting-API.
+
+17. Erweitere die Scene-Serialisierung bei neuen Komponenten
+    und Eigenschaften.
+
+18. Implementiere neue Inspector-Funktionen unter Verwendung
+    des bestehenden ImGui-Designs.
+
+19. Erhalte die vorhandenen Undo-/Redo-Mechanismen.
+
+20. Verhindere, dass Änderungen im Play-Modus unbeabsichtigt
+    dauerhaft in die Editor-Szene übernommen werden.
+
+21. Füge neue Dateien korrekt zur GameEngine.vcxproj und
+    GameEngine.vcxproj.filters hinzu.
+
+22. Verwende zusätzliche Bibliotheken nur, wenn diese einen
+    konkreten Vorteil bieten. Dokumentiere neue Abhängigkeiten.
+
+23. Implementiere keine funktionslosen Platzhalter, welche
+    dem Benutzer eine nicht vorhandene Funktionalität
+    vortäuschen.
+
+24. Stelle sicher, dass die Game Engine nach jeder
+    Implementierungsphase weiterhin kompiliert.
+
+25. Dokumentiere nicht implementierte oder nicht getestete
+    Funktionen ausdrücklich.
+
+26. Native C++-Scripts laufen im Prozess der Game Engine.
+    Exception-Handling darf nicht als vollständiger Schutz
+    gegen Speicherzugriffsfehler dargestellt werden.
+
+
+==========================================================
+VORGEHENSWEISE
+==========================================================
+
+Beginne mit einer Bestandsaufnahme der tatsächlich
+vorhandenen Funktionalitäten.
+
+Erstelle eine Übersicht mit folgenden Spalten:
+
+- Funktion
+- Bereits vorhanden
+- Teilweise vorhanden
+- Noch nicht vorhanden
+- Betroffene Engine-Dateien
+- Geplante Umsetzung
+- Abhängigkeiten
+- Geschätzter Implementierungsaufwand
+
+Setze anschließend die Phasen schrittweise um.
+
+Beginne mit den grundlegenden Erweiterungen:
+
+1. Modulare API-Architektur
+2. GameObject-API
+3. Tags und Layer
+4. Transform-API
+5. Kommunikation zwischen Scripts
+6. Prefab-System
+7. PhysX-API
+
+Nach jeder Phase:
+
+- Kompiliere die Engine.
+- Kompiliere die Script-DLL.
+- Führe die verfügbaren Tests durch.
+- Behebe entstandene Fehler.
+- Aktualisiere die Dokumentation.
+- Nenne bekannte Einschränkungen.
+- Erstelle im Hauptverzeichnis eine Datei namens "PROMPT_LOG.txt" und schreibe nach jeder Phase, die abgeschlossen ist, welche Phase abgeschlossen ist.
+
+Implementiere anschließend die restlichen Phasen unter
+Berücksichtigung ihrer tatsächlichen Abhängigkeiten.
+
+Falls eine Phase eine weitreichende Umstrukturierung der
+Engine erfordert, beschreibe zunächst die Auswirkungen
+und entwickle einen migrationskompatiblen Lösungsansatz.
+
+Priorisiere korrekte und stabile Funktionalität gegenüber
+einer möglichst großen Anzahl oberflächlich implementierter
+API-Methoden.

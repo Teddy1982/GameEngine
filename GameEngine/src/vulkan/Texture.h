@@ -21,6 +21,8 @@ class Texture {
     static bool loadTexture(VkRenderData &renderData, VkTextureData &texData,  std::string textureName,
       aiTexel* textureData, int width, int height, bool generateMipmaps = true, bool flipImage = false);
 
+    static bool loadRGBA(VkRenderData&, VkTextureData&, const unsigned char*, uint32_t width, uint32_t height);
+
     static bool loadCubemapTexture(VkRenderData &renderData, VkTextureData &texData,  std::string textureFilename,
       bool flipImage = false);
 

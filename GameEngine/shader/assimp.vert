@@ -21,8 +21,8 @@ layout (std430, set = 1, binding = 1) readonly restrict buffer WorldPosMatrices 
   mat4 worldPosMat[];
 };
 
-layout (std430, set = 1, binding = 2) readonly restrict buffer InstanceSelected {
-  vec2 selected[];
+layout (std430, set = 1, binding = 2) readonly restrict buffer InstanceAppearance {
+  AssimpInstanceAppearance appearance[];
 };
 
 void main() {
@@ -32,8 +32,9 @@ void main() {
   worldPosition = worldVertex.xyz;
   gl_Position = projection * view * worldVertex;
 
-  color = aColor * selected[instanceIndex].x;
-  if (selected[instanceIndex].x != 1.0) {
+  AssimpInstanceAppearance instance = appearance[instanceIndex];
+  color = aColor * vec4(instance.tint.rgb, 1.0) * instance.selection.x;
+  if (instance.selection.x != 1.0) {
     gl_Position.z -= 1.0;
   }
   normal = transpose(inverse(modelMat)) * vec4(aNormal.xyz, 1.0);

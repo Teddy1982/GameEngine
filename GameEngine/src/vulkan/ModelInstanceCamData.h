@@ -2,6 +2,8 @@
 #pragma once
 
 #include <memory>
+#include <cstdint>
+#include <string_view>
 #include <vector>
 #include <map>
 #include <unordered_map>
@@ -9,6 +11,7 @@
 #include <unordered_set>
 
 #include "Callbacks.h"
+#include "../ui/GameUI.h"
 #include "../model/AudioSourceSettings.h"
 #include "../model/SingleInstanceBehavior.h"
 
@@ -19,8 +22,13 @@ class AssimpSettingsContainer;
 class AssimpLevel;
 class Camera;
 class AudioManager;
+namespace scripting { class ProjectScripts; }
 
 struct ModelInstanceCamData {
+  std::uint64_t micSceneRevision = 0;
+  scripting::ProjectScripts* micProjectScripts = nullptr; // Owned by VkRenderer.
+  std::string micSelectedGameUI;
+  game_ui::Document micGameUI; // Authored data, not modified by Play.
   SoundAssetMap micSoundAssets;
   AudioMixSettings micAudioMix;
   AudioManager* micAudioManager = nullptr; // Owned by Window.
@@ -73,6 +81,13 @@ struct ModelInstanceCamData {
   instanceCloneManyCallback micInstanceCloneManyCallbackFunction;
 
   instanceCenterCallback micInstanceCenterCallbackFunction;
+  std::function<bool(const std::shared_ptr<AssimpInstance>&, std::string_view, std::string_view, bool)> micCreatePrefab;
+  std::function<void(std::string_view)> micQueueEditorPrefab;
+  std::string micEditorPrefabStatus;
+  bool micEditorPrefabFailed = false;
+  std::function<void(std::string_view, glm::vec3)> micQueueViewportPrefab;
+  enum class PrefabLinkEdit { RevertSettings, Unpack, ApplySettings, RestoreTreeParents };
+  std::function<void(const std::shared_ptr<AssimpInstance>&, PrefabLinkEdit)> micQueuePrefabLinkEdit;
 
   undoRedoCallback micUndoCallbackFunction;
   undoRedoCallback micRedoCallbackFunction;

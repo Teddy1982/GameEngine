@@ -12,7 +12,6 @@ bool SyncObjects::init(VkRenderData &renderData) {
   semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
 
   if (vkCreateSemaphore(renderData.rdVkbDevice.device, &semaphoreInfo, nullptr, &renderData.rdPresentSemaphore) != VK_SUCCESS ||
-      vkCreateSemaphore(renderData.rdVkbDevice.device, &semaphoreInfo, nullptr, &renderData.rdRenderSemaphore) != VK_SUCCESS ||
       vkCreateSemaphore(renderData.rdVkbDevice.device, &semaphoreInfo, nullptr, &renderData.rdComputeSemaphore) != VK_SUCCESS ||
       vkCreateSemaphore(renderData.rdVkbDevice.device, &semaphoreInfo, nullptr, &renderData.rdGraphicSemaphore) != VK_SUCCESS ||
       vkCreateFence(renderData.rdVkbDevice.device, &fenceInfo, nullptr, &renderData.rdRenderFence) != VK_SUCCESS ||
@@ -20,12 +19,29 @@ bool SyncObjects::init(VkRenderData &renderData) {
     Logger::log(1, "%s error: failed to init sync objects\n", __FUNCTION__);
     return false;
   }
+  return resetPresentation(renderData);
+}
+
+bool SyncObjects::resetPresentation(VkRenderData& rd) {
+  const auto device = rd.rdVkbDevice.device;
+  std::vector<VkSemaphore> next(rd.rdSwapchainImages.size());
+  const VkSemaphoreCreateInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+  for (auto& semaphore : next) {
+    if (vkCreateSemaphore(device, &info, nullptr, &semaphore) != VK_SUCCESS) {
+      for (auto made : next) if (made) vkDestroySemaphore(device, made, nullptr);
+      Logger::log(1, "Vulkan: could not allocate swapchain-image presentation semaphores\n");
+      return false;
+    }
+  }
+  for (auto old : rd.rdPresentReady) vkDestroySemaphore(device, old, nullptr);
+  rd.rdPresentReady.swap(next);
   return true;
 }
 
 void SyncObjects::cleanup(VkRenderData &renderData) {
   vkDestroySemaphore(renderData.rdVkbDevice.device, renderData.rdPresentSemaphore, nullptr);
-  vkDestroySemaphore(renderData.rdVkbDevice.device, renderData.rdRenderSemaphore, nullptr);
+  for (auto ready : renderData.rdPresentReady) vkDestroySemaphore(renderData.rdVkbDevice.device, ready, nullptr);
+  renderData.rdPresentReady.clear();
   vkDestroySemaphore(renderData.rdVkbDevice.device, renderData.rdComputeSemaphore, nullptr);
   vkDestroySemaphore(renderData.rdVkbDevice.device, renderData.rdGraphicSemaphore, nullptr);
   vkDestroyFence(renderData.rdVkbDevice.device, renderData.rdRenderFence, nullptr);

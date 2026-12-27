@@ -6,6 +6,7 @@
 #include <memory>
 #include <glm/glm.hpp>
 
+#include "../scripting/ScriptTypes.h"
 #include "../vulkan/Enums.h"
 
 class AssimpInstance;
@@ -21,6 +22,9 @@ struct CameraSettings{
   int csFieldOfView = 90;
   float csOrthoScale = 20.0f;
 
+  // Authored default for Play model draws only. Edit/View cameras ignore it.
+  scripting::LayerMask csPlayVisibilityMask = scripting::AllGameplayLayers;
+
   bool csFirstPersonLockView = true;
   int csFirstPersonBoneToFollow = 0;
   glm::vec3 csFirstPersonOffsets = glm::vec3(0.0f);
@@ -32,6 +36,10 @@ struct CameraSettings{
 
   cameraType csCamType = cameraType::free;
   cameraProjection csCamProjection = cameraProjection::perspective;
+
+  // Derived Play settings. The YAML codec only stores the authored offsets above.
+  bool csUseRuntimeCameraOffsets = false;
+  glm::vec3 csRuntimeThirdPersonOffset{0}, csRuntimeStationaryOffset{0};
 
   /* pointer is required here for undo/redo to work */
   std::weak_ptr<AssimpInstance> csInstanceToFollow;

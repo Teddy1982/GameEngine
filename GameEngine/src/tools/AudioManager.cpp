@@ -5,6 +5,8 @@
 #include <phonon.h>
 #include <algorithm>
 #include <array>
+#include <set>
+#include <utility>
 #include <cmath>
 #include <filesystem>
 #include <map>
@@ -15,11 +17,22 @@
 
 #include "Camera.h"
 #include "Logger.h"
+#include "PrefabAssets.h"
 #include "../model/PhysXWorld.h"
 
 namespace {
 constexpr int sampleRate = 48000;
 constexpr int blockSize = 256;
+constexpr std::size_t maxTemporaryVoices = 64;
+using scripting::ScriptAudioBus;
+std::optional<std::size_t> busIndex(ScriptAudioBus bus) {
+  switch (bus) {
+    case ScriptAudioBus::Music: return 0;
+    case ScriptAudioBus::Effects: return 1;
+    case ScriptAudioBus::Dialog: return 2;
+  }
+  return {};
+}
 
 float bounded(float v, float low, float high, float fallback) {
   return std::isfinite(v) ? std::clamp(v, low, high) : fallback;
@@ -71,7 +84,16 @@ struct Sound {
     if (!ready) Logger::log(1, "Audio: could not open '%s' (%s)\n", path.c_str(), ma_result_description(result));
     return ready;
   }
-  void start() { ma_sound_start(&value); }
+  bool attach(ma_engine& engine, ma_data_source* source, ma_node* destination, bool spatialFallback, bool mono) {
+    auto cfg = ma_sound_config_init_2(&engine);
+    cfg.pDataSource = source;
+    cfg.pInitialAttachment = destination;
+    if (!spatialFallback) cfg.flags = MA_SOUND_FLAG_NO_SPATIALIZATION;
+    if (mono) cfg.channelsOut = 1;
+    ready = ma_sound_init_ex(&engine, &cfg, &value) == MA_SUCCESS;
+    return ready;
+  }
+  bool start() { return ma_sound_start(&value) == MA_SUCCESS; }
 
   void restart(bool loop) {
     ma_sound_set_looping(&value, loop);
@@ -178,8 +200,23 @@ private:
   }
 };
 
+struct Stream {
+  ma_resource_manager_data_source value{};
+  bool ready = false;
+  ~Stream() { if (ready) ma_resource_manager_data_source_uninit(&value); }
+  bool open(ma_engine& engine, const std::string& path) {
+    auto cfg = ma_resource_manager_data_source_config_init();
+    const auto nativePath = fromUtf8(path);
+    cfg.pFilePathW = nativePath.c_str();
+    cfg.flags = MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_STREAM | MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_ASYNC;
+    ready = ma_resource_manager_data_source_init_ex(ma_engine_get_resource_manager(&engine), &cfg, &value) == MA_SUCCESS;
+    return ready;
+  }
+};
+
 struct Voice {
   std::unique_ptr<SpatialNode> spatial; // sound must be detached before the downstream node is released
+  Stream stream; // Uninit after Sound detaches from its data source.
   Sound sound;
 };
 
@@ -204,10 +241,26 @@ struct Source {
   float rayCooldown = 0.0f;
   float visibilityTarget = 1.0f;
   float endTime = 0.0f;
-  std::optional<float> gainOverride;
+  std::optional<float> gainOverride, pitchOverride;
+  std::optional<bool> loopOverride;
+  std::optional<glm::vec3> positionOverride;
+  bool paused = false;
+  float envelope = 1.0f;
+  struct Fade { float from, to, elapsed, seconds; };
+  std::optional<Fade> fade;
+  std::optional<float> fadeInOnStart;
+  std::string crossFadeFrom;
+  void fadeTo(float to, float seconds) { fade = Fade{envelope, to, 0, seconds}; }
 };
 
-using Sources = std::map<std::string, Source>;
+using Sources = std::map<std::string, Source, std::less<>>;
+struct TemporaryVoice {
+  std::weak_ptr<AssimpInstance> owner;
+  std::string file;
+  std::optional<glm::vec3> position;
+  std::size_t bus = 1;
+  Source source;
+};
 struct Emitter {
   std::weak_ptr<AssimpInstance> instance;
   Sources sources;
@@ -250,9 +303,13 @@ AcousticParams wallAcoustics(const PhysXWorld& physics, const glm::vec3& listene
 
 struct AudioManager::State {
   ma_engine engine{};
-  bool engineReady = false;
+  bool engineReady = false, offline = false, scriptPlay = false;
   std::array<ma_sound_group, 3> buses{};
   std::size_t busCount = 0;
+  std::array<std::optional<float>, 3> scriptBusGains;
+  std::array<bool, 3> scriptBusMuted{};
+  std::map<std::string, std::string, std::less<>> projectAudio;
+  std::vector<TemporaryVoice> temporary;
   IPLContext context = nullptr;
   IPLHRTF hrtf = nullptr;
   std::unordered_map<const AssimpInstance*, Emitter> emitters;
@@ -260,6 +317,7 @@ struct AudioManager::State {
   glm::vec3 previousListener{};
   bool wasPlaying = false;
   SoundAssetMap assets;
+  std::shared_ptr<const SoundAssetMap> playSceneAssets;
   SurfaceLookup surfaceAt;
   std::set<std::pair<int, int>> contacts;
   std::set<std::pair<int, int>> triggers;
@@ -267,9 +325,18 @@ struct AudioManager::State {
 
   std::string chooseFile(const AudioSourceSettings& settings, const Source& source) {
     for (const auto* key : std::array<const std::string*, 2>{&source.eventAsset, &settings.asset}) {
-      const auto asset = assets.find(*key);
-      if (asset == assets.end()) continue;
-      const auto& files = asset->second.files;
+      if (key->empty()) continue;
+      const SoundAsset* asset = nullptr;
+      if (playSceneAssets) {
+        const auto local = playSceneAssets->find(*key);
+        if (local != playSceneAssets->end()) asset = &local->second;
+      }
+      if (!asset) {
+        const auto authored = assets.find(*key);
+        if (authored != assets.end()) asset = &authored->second;
+      }
+      if (!asset) continue;
+      const auto& files = asset->files;
       std::vector<const std::string*> choices;
       for (const auto& file : files) if (!file.empty() && file != source.lastVariant) choices.push_back(&file);
       if (!choices.empty()) return *choices[std::uniform_int_distribution<std::size_t>(0, choices.size()-1)(random)];
@@ -285,6 +352,7 @@ struct AudioManager::State {
   bool paused = false;
 
   ~State() {
+    temporary.clear();
     emitters.clear();
     music.reset();
     walk.reset();
@@ -310,29 +378,33 @@ struct AudioManager::State {
     return entry;
   }
 
-  Source* findSource(const AssimpInstance& instance, const std::string& name) {
+  Source* findSource(const AssimpInstance& instance, std::string_view name) {
     const auto e = emitters.find(&instance);
     if (e == emitters.end() || e->second.instance.expired()) return nullptr;
     const auto source = e->second.sources.find(name);
     return source == e->second.sources.end() ? nullptr : &source->second;
   }
 
+  ma_node* attachSpatial(Voice& voice, bool spatial, ma_node* destination) {
+    if (spatial && hrtf) {
+      voice.spatial = std::make_unique<SpatialNode>();
+      if (voice.spatial->init(engine, context, hrtf, destination)) return voice.spatial->node();
+      voice.spatial.reset();
+    }
+    return destination;
+  }
+  static void configureFallback(ma_sound& sound) {
+    ma_sound_set_attenuation_model(&sound, ma_attenuation_model_none);
+    ma_sound_set_doppler_factor(&sound, 0.0f); // Doppler pitch is shared with the Steam Audio path.
+  }
   std::unique_ptr<Voice> loadVoice(const AudioSourceSettings& settings, bool loop) {
     auto voice = std::make_unique<Voice>();
-    ma_node* destination = bus(settings.type);
-    if (settings.isSpatial() && hrtf) {
-      voice->spatial = std::make_unique<SpatialNode>();
-      if (voice->spatial->init(engine, context, hrtf, destination)) destination = voice->spatial->node();
-      else voice->spatial.reset();
-    }
+    const auto destination = attachSpatial(*voice, settings.isSpatial(), bus(settings.type));
     const bool fallback = settings.isSpatial() && !voice->spatial;
     // Streaming keeps long music and dialogue clips out of the decoded sound cache.
     if (!voice->sound.load(engine, settings.file, destination, settings.type != AudioSourceType::sound3D,
                            fallback, voice->spatial != nullptr, loop)) return {};
-    if (fallback) {
-      ma_sound_set_attenuation_model(&voice->sound.value, ma_attenuation_model_none);
-      ma_sound_set_doppler_factor(&voice->sound.value, 0.0f); // Doppler pitch is shared with the Steam Audio path.
-    }
+    if (fallback) configureFallback(voice->sound.value);
     return voice;
   }
 };
@@ -340,11 +412,13 @@ struct AudioManager::State {
 AudioManager::AudioManager() = default;
 AudioManager::~AudioManager() = default;
 
-bool AudioManager::init() {
+bool AudioManager::init(bool noDevice) {
   if (mState) return true;
   auto state = std::make_unique<State>();
   auto config = ma_engine_config_init();
   config.channels = 2;
+  config.noDevice = noDevice ? MA_TRUE : MA_FALSE;
+  state->offline = noDevice;
   config.sampleRate = sampleRate;
   config.periodSizeInFrames = blockSize;
   config.defaultVolumeSmoothTimeInPCMFrames = 2 * blockSize;
@@ -379,15 +453,191 @@ bool AudioManager::init() {
 
 bool AudioManager::isInitialized() const { return mState != nullptr; }
 void AudioManager::cleanup() { mState.reset(); }
+bool AudioManager::renderOffline(std::span<float> samples) {
+  if (!mState || !mState->offline || samples.empty() || samples.size() % 2 != 0) return false;
+  return ma_engine_read_pcm_frames(&mState->engine, samples.data(), samples.size() / 2, nullptr) == MA_SUCCESS;
+}
 
 void AudioManager::clearScene() {
   if (!mState) return;
+  clearSceneVoices();
+  mState->playSceneAssets.reset();
+  mState->projectAudio.clear();
+  mState->scriptPlay = false;
+  mState->scriptBusGains = {};
+  mState->scriptBusMuted = {};
+  for (std::size_t i = 0; i < 3; ++i) refreshBus(i);
+}
+
+void AudioManager::clearSceneVoices() {
+  if (!mState) return;
+  mState->temporary.clear();
   mState->emitters.clear();
   mState->previousCamera = nullptr;
   mState->wasPlaying = false;
   mState->contacts.clear();
   mState->triggers.clear();
   stopFootsteps();
+}
+
+bool AudioManager::supportsPersistentSources(const AudioSourceSettingsMap& sources) {
+  return std::ranges::all_of(sources, [](const auto& entry) {
+    const auto& source = entry.second;
+    return !source.isSpatial() && !source.file.empty() && source.asset.empty() &&
+        source.event.empty() && source.stateLoop.empty();
+  });
+}
+
+void AudioManager::replacePlaySceneAudio(std::shared_ptr<const SoundAssetMap> assets,
+                                        std::span<const AssimpInstance* const> retained) {
+  if (!mState || !mState->scriptPlay) return;
+  auto& state = *mState;
+  state.temporary.clear();
+  std::erase_if(state.emitters, [&](const auto& entry) {
+    if (std::ranges::find(retained, entry.first) == retained.end()) return true;
+    const auto owner = entry.second.instance.lock();
+    return !owner || owner->scriptInactive || !supportsPersistentSources(owner->getAudioSources());
+  });
+  // Contacts and listener history belong to the outgoing scene. Keep wasPlaying
+  // so the next update does not reset named voices on the retained emitters.
+  state.previousCamera = nullptr;
+  state.contacts.clear();
+  state.triggers.clear();
+  stopFootsteps();
+  state.playSceneAssets = std::move(assets);
+}
+
+void AudioManager::beginPlay(const std::filesystem::path& project) {
+  if (!mState) return;
+  clearScene();
+  mState->scriptPlay = true;
+  if (project.empty()) return;
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  const auto root = fs::canonical(project, ec);
+  if (ec) return;
+  const auto assets = root / "Assets";
+  if (fs::weakly_canonical(assets, ec) != assets || ec) return;
+  // Bounded discovery at Play start, never in a playback callback.
+  unsigned visited = 0;
+  for (fs::recursive_directory_iterator it(assets, fs::directory_options::skip_permission_denied, ec), end;
+       !ec && it != end && visited++ < 4096; it.increment(ec)) {
+    if (it.depth() >= 12) it.disable_recursion_pending();
+    const auto path = it->path();
+    std::error_code typeError;
+    if (it->is_directory(typeError)) {
+      if (fs::weakly_canonical(path, typeError) != path || typeError) it.disable_recursion_pending();
+      continue;
+    }
+    if (!it->is_regular_file(typeError)) continue;
+    auto ext = utf8(path.extension());
+    for (auto& ch : ext) if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+    if (ext != ".wav" && ext != ".ogg" && ext != ".flac" && ext != ".mp3") continue;
+    const auto key = utf8(path.lexically_relative(assets));
+    if (const auto file = prefab::ResolveAsset(root, key)) mState->projectAudio.emplace(key, utf8(*file));
+  }
+}
+
+bool AudioManager::queueOneShot(const std::shared_ptr<AssimpInstance>& owner, std::string_view reference,
+                                std::optional<glm::vec3> position, ScriptAudioBus bus) {
+  const auto index = busIndex(bus);
+  if (!mState || !mState->scriptPlay || !owner || owner->scriptInactive || !index ||
+      (position && !finite(*position)) || mState->temporary.size() >= maxTemporaryVoices) return false;
+  const auto file = mState->projectAudio.find(reference);
+  if (file == mState->projectAudio.end()) return false;
+  mState->temporary.push_back({owner, file->second, position, *index});
+  return true;
+}
+std::size_t AudioManager::temporaryVoiceCount() const { return mState ? mState->temporary.size() : 0; }
+
+std::optional<float> AudioManager::sourceVolume(const AssimpInstance& owner, std::string_view name) const {
+  if (!mState) return {};
+  const auto& authored = owner.getAudioSources();
+  const auto found = authored.find(std::string(name));
+  if (found == authored.end()) return {};
+  const auto* source = mState->findSource(owner, name);
+  if (source && source->gainOverride) return source->gainOverride;
+  return bounded(found->second.volume, 0, 2, 1);
+}
+
+std::optional<float> AudioManager::scriptBusVolume(ScriptAudioBus bus) const {
+  const auto index = busIndex(bus);
+  if (!mState || !index) return {};
+  const std::array gains{mMusicVolume, mSoundVolume, mDialogVolume};
+  return mState->scriptBusGains[*index].value_or(gains[*index] / 128.0f);
+}
+void AudioManager::refreshBus(std::size_t index) {
+  if (!mState) return;
+  const std::array gains{mMusicVolume, mSoundVolume, mDialogVolume};
+  const auto volume = mState->scriptBusGains[index].value_or(gains[index] / 128.0f);
+  ma_sound_group_set_volume(&mState->buses[index], mState->scriptBusMuted[index] ? 0.0f : volume);
+}
+
+bool AudioManager::applyScriptAudio(const std::shared_ptr<AssimpInstance>& owner, const scripting::detail::AudioCommand& c) {
+  using Op = scripting::detail::AudioOp;
+  if (!mState || !mState->scriptPlay || !owner || owner->scriptInactive) return false;
+  if (c.op == Op::BusVolume || c.op == Op::BusMute) {
+    const auto index = busIndex(c.bus);
+    if (!index) return false;
+    if (c.op == Op::BusVolume) {
+      if (!std::isfinite(c.value) || c.value < 0 || c.value > 2) return false;
+      mState->scriptBusGains[*index] = c.value;
+    } else mState->scriptBusMuted[*index] = c.flag;
+    refreshBus(*index);
+    return true;
+  }
+  if (c.name.empty() || c.name.size() > 256 || c.destination.size() > 256) return false;
+  const std::string name(c.name);
+  const auto& configs = owner->getAudioSources();
+  const auto it = configs.find(name);
+  if (it == configs.end()) return false;
+  auto& sources = mState->addEmitter(owner).sources;
+  auto& source = sources[name];
+  auto* live = source.voice ? &source.voice->sound.value : nullptr;
+  const auto status = getSourceState(*owner, name);
+  const bool durationValid = std::isfinite(c.value) && c.value >= 0.001f && c.value <= 120;
+  switch (c.op) {
+    case Op::Pause:
+      if (status != SourceState::playing || ma_sound_stop(live) != MA_SUCCESS) return false;
+      source.paused = true;
+      return true;
+    case Op::Resume:
+      if (status != SourceState::paused || !source.voice->sound.start()) return false;
+      source.paused = false;
+      source.hasPosition = false;
+      return true;
+    case Op::Pitch:
+      if (!std::isfinite(c.value) || c.value < 0.25f || c.value > 4) return false;
+      source.pitchOverride = c.value;
+      return true;
+    case Op::Loop:
+      source.loopOverride = c.flag;
+      return true;
+    case Op::Position:
+      if (!it->second.isSpatial() || !finite(c.position)) return false;
+      source.positionOverride = c.position;
+      source.hasPosition = false;
+      source.rayCooldown = 0;
+      return true;
+    case Op::FadeIn:
+      if (!durationValid || !playSource(owner, name)) return false;
+      source.fadeInOnStart = c.value;
+      return true;
+    case Op::FadeOut:
+      if (!durationValid || status != SourceState::playing) return false;
+      source.fadeTo(0, c.value);
+      return true;
+    case Op::CrossFade: {
+      if (!durationValid || status != SourceState::playing || c.destination == name) return false;
+      const std::string to(c.destination);
+      if (!playSource(owner, to)) return false;
+      auto& destination = sources.at(to);
+      destination.fadeInOnStart = c.value;
+      destination.crossFadeFrom = name;
+      return true;
+    }
+    default: return false;
+  }
 }
 
 bool AudioManager::playSource(const std::shared_ptr<AssimpInstance>& instance, const std::string& name) {
@@ -398,7 +648,9 @@ bool AudioManager::playSource(const std::shared_ptr<AssimpInstance>& instance, c
   auto& source = mState->addEmitter(instance).sources[name];
   source.queued = true;
   source.eventAsset.clear();
-  source.failed = false;
+  source.failed = source.paused = false;
+  source.fadeInOnStart.reset();
+  source.crossFadeFrom.clear();
   return true;
 }
 
@@ -406,16 +658,23 @@ void AudioManager::stopSource(const AssimpInstance& instance, const std::string&
   if (!mState) return;
   if (auto* source = mState->findSource(instance, name)) {
     source->voice.reset();
-    source->queued = source->failed = false;
+    source->queued = source->failed = source->paused = false;
+    source->fade.reset();
+    source->fadeInOnStart.reset();
+    source->crossFadeFrom.clear();
+    source->envelope = 1.0f;
     source->autoStarted = true;
   }
 }
 
-AudioManager::SourceState AudioManager::getSourceState(const AssimpInstance& instance, const std::string& name) const {
+AudioManager::SourceState AudioManager::getSourceState(const AssimpInstance& instance, std::string_view name) const {
   if (auto* source = mState ? mState->findSource(instance, name) : nullptr) {
     if (source->queued) return SourceState::queued;
     if (source->failed) return SourceState::loadFailed;
-    if (source->voice && !ma_sound_at_end(&source->voice->sound.value)) return SourceState::playing;
+    if (source->voice && !ma_sound_at_end(&source->voice->sound.value)) {
+      if (source->paused) return SourceState::paused;
+      if (ma_sound_is_playing(&source->voice->sound.value)) return SourceState::playing;
+    }
   }
   return SourceState::stopped;
 }
@@ -441,6 +700,7 @@ bool AudioManager::emitEvent(const std::shared_ptr<AssimpInstance>& instance, st
   for (const auto& [name, settings] : instance->getAudioSources()) {
     if (!settings.stateLoop.empty() || settings.event != event) continue;
     auto& source = mState->addEmitter(instance).sources[name];
+    if (!source.queued) { source.fadeInOnStart.reset(); source.crossFadeFrom.clear(); }
     source.queued = true;
     source.eventAsset.clear();
     matched = true;
@@ -486,7 +746,7 @@ void AudioManager::updateEvents(const std::vector<std::shared_ptr<AssimpInstance
   mState->triggers = std::move(triggers);
   for (std::size_t i = 1; i < instances.size(); ++i) {
     const auto& instance = instances[i];
-    if (!instance || instance->getAudioSources().empty()) continue;
+    if (!instance || instance->scriptInactive || instance->getAudioSources().empty()) continue;
     auto& entry = mState->addEmitter(instance);
     const auto index = static_cast<std::size_t>(instance->getAudioMoveState());
     const auto activity = index < activities.size() ? activities[index] : activities.front();
@@ -557,9 +817,71 @@ void AudioManager::updateEvents(const std::vector<std::shared_ptr<AssimpInstance
   }
 }
 
+namespace {
+template<class State> void updateVoice(State& state, Source& source, const AudioSourceSettings& settings,
+    const PhysXWorld& physics, const AssimpInstance* emitter, const AssimpInstance* listenerBody,
+    glm::vec3 position, glm::vec3 listener, glm::vec3 forward, glm::vec3 up, glm::vec3 listenerVelocity,
+    float dt, bool listenerValid, bool cameraChanged, bool start) {
+  auto& sound = source.voice->sound.value;
+  float gain = source.gainOverride.value_or(bounded(settings.volume, 0, 2, 1));
+  float dopplerPitch = 1.0f;
+  if (settings.isSpatial() && listenerValid) {
+    if (!finite(position)) position = listener;
+    const auto relative = position - listener;
+    const float distance = glm::length(relative);
+    const float nearDistance = bounded(settings.minDistance, 0.1f, 9999.0f, 1.0f);
+    const float farDistance = bounded(settings.maxDistance, nearDistance + 0.1f, 10000.0f, std::max(nearDistance + 0.1f, 50.0f));
+    const float fade = std::clamp((farDistance - distance) / std::max(0.1f, 0.15f * (farDistance - nearDistance)), 0.0f, 1.0f);
+    const auto sourceVelocity = source.hasPosition && !cameraChanged ? velocity(source.position, position, dt) : glm::vec3(0);
+    source.position = position;
+    source.hasPosition = true;
+    const auto direction = distance > 0.001f ? relative / distance : forward;
+    const float factor = bounded(settings.doppler, 0.0f, 2.0f, 1.0f);
+    const float pitch = std::clamp((343.0f + factor * glm::dot(listenerVelocity, direction)) /
+                                   (343.0f + factor * glm::dot(sourceVelocity, direction)), 0.5f, 2.0f);
+    dopplerPitch = pitch;
+
+    source.rayCooldown -= dt;
+    if (!settings.occlusion || distance >= farDistance) {
+      source.visibilityTarget = 1.0f;
+      source.rayCooldown = 0.0f;
+    } else if (start || cameraChanged || source.rayCooldown <= 0.0f) {
+      const auto wall = wallAcoustics(physics, listener, position, emitter, listenerBody, state.surfaceAt);
+      source.visibilityTarget = wall.visibility;
+      source.transmissionTarget = wall.transmission;
+      source.rayCooldown = 0.08f;
+    }
+    const float smooth = (start || cameraChanged) ? 1.0f : 1.0f - std::exp(-12.0f * dt);
+    source.visibility = glm::mix(source.visibility, source.visibilityTarget, smooth);
+    source.transmission = glm::mix(source.transmission, source.transmissionTarget, smooth);
+    if (source.voice->spatial) {
+      AcousticParams params;
+      const auto s = toIPL(position), l = toIPL(listener);
+      if (distance > 0.001f) params.direction = iplCalculateRelativeDirection(state.context, s, l, toIPL(forward), toIPL(up));
+      IPLDistanceAttenuationModel falloff{IPL_DISTANCEATTENUATIONTYPE_INVERSEDISTANCE, nearDistance};
+      params.distance = iplDistanceAttenuationCalculate(state.context, s, l, &falloff) * fade;
+      IPLAirAbsorptionModel air{};
+      air.type = IPL_AIRABSORPTIONTYPE_DEFAULT;
+      iplAirAbsorptionCalculate(state.context, s, l, &air, params.air.data());
+      params.visibility = source.visibility;
+      params.transmission = source.transmission;
+      source.voice->spatial->publish(params);
+    } else {
+      ma_sound_set_position(&sound, position.x, position.y, position.z);
+      gain *= fade * nearDistance / std::max(nearDistance, distance) * glm::mix(source.transmission.y, 1.0f, source.visibility);
+    }
+  } else if (settings.isSpatial()) {
+    gain = 0.0f;
+  }
+  ma_sound_set_pitch(&sound, std::clamp(source.pitchOverride.value_or(1.0f) * dopplerPitch, 0.125f, 8.0f));
+  ma_sound_set_volume(&sound, gain * source.envelope);
+}
+}
+
 void AudioManager::updateScene(const std::vector<std::shared_ptr<AssimpInstance>>& instances, Camera& camera,
                                const PhysXWorld& physics, float dt, bool playing) {
   if (!mState) return;
+  dt = std::isfinite(dt) ? std::max(dt, 0.0f) : 0.0f;
   auto& state = *mState;
   if (playing) updateEvents(instances, physics, dt, state.surfaceAt);
   else if (state.wasPlaying) {
@@ -592,11 +914,12 @@ void AudioManager::updateScene(const std::vector<std::shared_ptr<AssimpInstance>
   // Index zero is the renderer's sentinel, not a GameObject.
   for (std::size_t i = 1; i < instances.size(); ++i) {
     const auto& instance = instances[i];
-    if (!instance || instance->getAudioSources().empty()) continue;
+    if (!instance || instance->scriptInactive || instance->getAudioSources().empty()) continue;
     auto& entry = state.addEmitter(instance);
     entry.seen = true;
     const auto& configs = instance->getAudioSources();
     std::erase_if(entry.sources, [&](const auto& item) { return !configs.contains(item.first); });
+    std::vector<std::pair<std::string, float>> crossFades;
     for (const auto& [name, settings] : configs) {
       auto& source = entry.sources[name];
       if (state.wasPlaying != playing) {
@@ -621,7 +944,15 @@ void AudioManager::updateScene(const std::vector<std::shared_ptr<AssimpInstance>
       const bool autoPlay = playing && settings.stateLoop.empty() && settings.event.empty() && settings.playOnStart && !source.autoStarted &&
           (!settings.asset.empty() || !settings.file.empty());
       const bool start = source.queued || stateStart || autoPlay;
+      std::optional<float> fadeIn;
+      std::string crossFrom;
       if (start) {
+        fadeIn = std::exchange(source.fadeInOnStart, {});
+        crossFrom = std::exchange(source.crossFadeFrom, {});
+        source.paused = false;
+        source.envelope = fadeIn ? 0.0f : 1.0f;
+        source.fade.reset();
+        if (fadeIn) source.fadeTo(1, *fadeIn);
         source.preview = !playing;
         source.autoStarted = playing;
         source.queued = false;
@@ -632,7 +963,7 @@ void AudioManager::updateScene(const std::vector<std::shared_ptr<AssimpInstance>
         source.eventAsset.clear();
         source.lastVariant = clip.file;
         source.stateVoice = stateActive;
-        const bool repeat = !source.preview && (stateActive || (settings.event.empty() && settings.loop));
+        const bool repeat = !source.preview && source.loopOverride.value_or(stateActive || (settings.event.empty() && settings.loop));
         if (!clip.file.empty()) source.voice = state.loadVoice(clip, repeat);
         source.failed = !source.voice;
         source.hasPosition = false;
@@ -646,63 +977,78 @@ void AudioManager::updateScene(const std::vector<std::shared_ptr<AssimpInstance>
         if (source.endTime >= 0.08f) source.voice.reset();
         continue;
       }
-      const bool loop = !source.preview && (stateActive || (settings.event.empty() && settings.loop));
+      const bool loop = !source.preview && source.loopOverride.value_or(stateActive || (settings.event.empty() && settings.loop));
       if ((ma_sound_is_looping(&sound) != MA_FALSE) != loop) ma_sound_set_looping(&sound, loop);
-      float gain = source.gainOverride.value_or(bounded(settings.volume, 0.0f, 2.0f, 1.0f));
-      if (settings.isSpatial() && listenerValid) {
-        auto position = instance->getWorldPosition() + (finite(settings.offset) ? settings.offset : glm::vec3(0));
-        if (!finite(position)) position = listener;
-        const auto relative = position - listener;
-        const float distance = glm::length(relative);
-        const float nearDistance = bounded(settings.minDistance, 0.1f, 9999.0f, 1.0f);
-        const float farDistance = bounded(settings.maxDistance, nearDistance + 0.1f, 10000.0f, std::max(nearDistance + 0.1f, 50.0f));
-        const float fade = std::clamp((farDistance - distance) / std::max(0.1f, 0.15f * (farDistance - nearDistance)), 0.0f, 1.0f);
-        const auto sourceVelocity = source.hasPosition && !cameraChanged ? velocity(source.position, position, dt) : glm::vec3(0);
-        source.position = position;
-        source.hasPosition = true;
-        const auto direction = distance > 0.001f ? relative / distance : forward;
-        const float factor = bounded(settings.doppler, 0.0f, 2.0f, 1.0f);
-        const float pitch = std::clamp((343.0f + factor * glm::dot(listenerVelocity, direction)) /
-                                       (343.0f + factor * glm::dot(sourceVelocity, direction)), 0.5f, 2.0f);
-        ma_sound_set_pitch(&sound, pitch);
-
-        source.rayCooldown -= dt;
-        if (!settings.occlusion || distance >= farDistance) {
-          source.visibilityTarget = 1.0f;
-          source.rayCooldown = 0.0f;
-        } else if (start || cameraChanged || source.rayCooldown <= 0.0f) {
-          const auto wall = wallAcoustics(physics, listener, position, instance.get(), listenerBody.get(), state.surfaceAt);
-          source.visibilityTarget = wall.visibility;
-          source.transmissionTarget = wall.transmission;
-          source.rayCooldown = 0.08f;
+      if (!start && !source.paused && source.fade) {
+        auto& fade = *source.fade;
+        fade.elapsed = std::min(fade.elapsed + dt, fade.seconds);
+        source.envelope = std::lerp(fade.from, fade.to, fade.elapsed / fade.seconds);
+        if (fade.elapsed == fade.seconds) {
+          const bool stop = fade.to == 0;
+          source.fade.reset();
+          if (stop) {
+            source.voice.reset();
+            source.envelope = 1;
+            continue;
+          }
         }
-        const float smooth = (start || cameraChanged) ? 1.0f : 1.0f - std::exp(-12.0f * dt);
-        source.visibility = glm::mix(source.visibility, source.visibilityTarget, smooth);
-        source.transmission = glm::mix(source.transmission, source.transmissionTarget, smooth);
-        if (source.voice->spatial) {
-          AcousticParams params;
-          const auto s = toIPL(position), l = toIPL(listener);
-          if (distance > 0.001f) params.direction = iplCalculateRelativeDirection(state.context, s, l, toIPL(forward), toIPL(up));
-          IPLDistanceAttenuationModel falloff{IPL_DISTANCEATTENUATIONTYPE_INVERSEDISTANCE, nearDistance};
-          params.distance = iplDistanceAttenuationCalculate(state.context, s, l, &falloff) * fade;
-          IPLAirAbsorptionModel air{};
-          air.type = IPL_AIRABSORPTIONTYPE_DEFAULT;
-          iplAirAbsorptionCalculate(state.context, s, l, &air, params.air.data());
-          params.visibility = source.visibility;
-          params.transmission = source.transmission;
-          source.voice->spatial->publish(params);
-        } else {
-          ma_sound_set_position(&sound, position.x, position.y, position.z);
-          gain *= fade * nearDistance / std::max(nearDistance, distance) * glm::mix(source.transmission.y, 1.0f, source.visibility);
-        }
-      } else if (settings.isSpatial()) {
-        gain = 0.0f;
       }
-      ma_sound_set_volume(&sound, gain);
-      if (start) source.voice->sound.start();
+      const auto position = source.positionOverride.value_or(instance->getWorldPosition() +
+          (finite(settings.offset) ? settings.offset : glm::vec3(0)));
+      updateVoice(state, source, settings, physics, instance.get(), listenerBody.get(), position,
+          listener, forward, up, listenerVelocity, dt, listenerValid, cameraChanged, start);
+      if (start) {
+        if (!source.voice->sound.start()) { source.voice.reset(); source.failed = true; }
+        else if (fadeIn && !crossFrom.empty()) crossFades.emplace_back(std::move(crossFrom), *fadeIn);
+      }
+    }
+    for (const auto& [from, seconds] : crossFades) {
+      auto* source = state.findSource(*instance, from);
+      if (source && getSourceState(*instance, from) == SourceState::playing) source->fadeTo(0, seconds);
     }
   }
   std::erase_if(state.emitters, [](const auto& item) { return !item.second.seen; });
+
+  const auto temporaryOwnerLive = [&instances](const auto& owner) {
+    return owner && !owner->scriptInactive && std::ranges::find(instances, owner) != instances.end();
+  };
+  unsigned streamBudget = 8;
+  std::erase_if(state.temporary, [&](auto& shot) {
+    const auto owner = shot.owner.lock();
+    if (!playing || !temporaryOwnerLive(owner)) return true;
+    auto& source = shot.source;
+    if (!source.voice) {
+      if (!streamBudget) return false;
+      --streamBudget;
+      source.voice = std::make_unique<Voice>();
+      // Queue decoding through miniaudio's resource worker without waiting for metadata.
+      if (!source.voice->stream.open(state.engine, shot.file)) return true;
+    }
+    auto& voice = *source.voice;
+    const auto result = ma_resource_manager_data_source_result(&voice.stream.value);
+    if (result == MA_BUSY) return false;
+    if (result != MA_SUCCESS) {
+      Logger::log(1, "Audio: one-shot load failed for '%s' (%s)\n", shot.file.c_str(), ma_result_description(result));
+      return true;
+    }
+    const bool start = !voice.sound.ready;
+    if (start) {
+      auto* destination = state.attachSpatial(voice, shot.position.has_value(), &state.buses[shot.bus]);
+      const bool fallback = shot.position && !voice.spatial;
+      if (!voice.sound.attach(state.engine, reinterpret_cast<ma_data_source*>(&voice.stream.value), destination,
+                              fallback, voice.spatial != nullptr)) return true;
+      if (fallback) State::configureFallback(voice.sound.value);
+    }
+    if (!start && ma_sound_at_end(&voice.sound.value)) {
+      source.endTime += dt;
+      return source.endTime >= 0.08f;
+    }
+    AudioSourceSettings settings;
+    settings.type = shot.position ? AudioSourceType::sound3D : AudioSourceType::dialog2D;
+    updateVoice(state, source, settings, physics, nullptr, listenerBody.get(), shot.position.value_or(listener),
+        listener, forward, up, listenerVelocity, dt, listenerValid, cameraChanged, start);
+    return start && !voice.sound.start();
+  });
   state.wasPlaying = playing;
 }
 
@@ -755,15 +1101,15 @@ void AudioManager::clearAllMusic() {
 
 void AudioManager::setMusicVolume(int volume) {
   mMusicVolume = std::clamp(volume, 0, 128);
-  if (mState) ma_sound_group_set_volume(&mState->buses[0], mMusicVolume / 128.0f);
+  refreshBus(0);
 }
 void AudioManager::setSoundVolume(int volume) {
   mSoundVolume = std::clamp(volume, 0, 128);
-  if (mState) ma_sound_group_set_volume(&mState->buses[1], mSoundVolume / 128.0f);
+  refreshBus(1);
 }
 void AudioManager::setDialogVolume(int volume) {
   mDialogVolume = std::clamp(volume, 0, 128);
-  if (mState) ma_sound_group_set_volume(&mState->buses[2], mDialogVolume / 128.0f);
+  refreshBus(2);
 }
 int AudioManager::getMusicVolume() const { return mMusicVolume; }
 int AudioManager::getSoundVolume() const { return mSoundVolume; }

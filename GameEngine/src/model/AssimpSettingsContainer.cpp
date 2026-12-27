@@ -1,11 +1,97 @@
 #include "AssimpSettingsContainer.h"
 #include "../tools/Logger.h"
+#include "../tools/SceneObjectIds.h"
+#include "HierarchyPose.h"
+
+namespace {
+using namespace hierarchy_pose;
+using scripting::ScriptObjectTransform;
+
+bool SamePose(const ScriptObjectTransform& a, const ScriptObjectTransform& b) {
+  return a.position == b.position && a.rotation == b.rotation && a.scale == b.scale;
+}
+}
+
+bool AssimpSettingsContainer::beginPoseEdit(PoseEditSource source, const std::shared_ptr<AssimpInstance>& root,
+    const std::vector<std::shared_ptr<AssimpInstance>>& scene) {
+  if (!root || root == mNullInstance.lock() || mPoseEdit) return false;
+  std::vector<scene_object_ids::Link> graph;
+  std::size_t rootIndex = scene.size();
+  graph.reserve(scene.size());
+  for (const auto& item : scene) {
+    if (item == root) rootIndex = graph.size();
+    graph.push_back(item ? scene_object_ids::Link{item->getSceneObjectId(), item->getSceneParentId(), item->supportsAuthoredParenting()}
+                         : scene_object_ids::Link{});
+  }
+  if (rootIndex == scene.size()) return false;
+  const auto parents = scene_object_ids::ResolveParents(graph);
+  std::vector<std::vector<std::size_t>> children(scene.size());
+  for (std::size_t i = 0; i < parents.size(); ++i)
+    if (parents[i]) children[*parents[i]].push_back(i);
+  ActivePoseEdit edit{source, {}, getInstanceEditModeCallbackFunction(), getSelectedInstanceCallbackFunction()};
+  const auto gather = [&](const auto& self, std::size_t i) -> void {
+    const auto& item = scene[i];
+    const ScriptObjectTransform before{item->getWorldPosition(), item->getRotation(), item->getScale()};
+    edit.poses.push_back({item, before, before});
+    for (const auto child : children[i]) self(self, child);
+  };
+  gather(gather, rootIndex);
+  mPoseEdit = std::move(edit);
+  return true;
+}
+
+std::shared_ptr<AssimpInstance> AssimpSettingsContainer::poseEditRoot(PoseEditSource source) const {
+  return mPoseEdit && mPoseEdit->source == source ? mPoseEdit->poses.front().instance.lock() : nullptr;
+}
+
+bool AssimpSettingsContainer::previewPoseEdit(PoseEditSource source, const AssimpInstance& root, const ScriptObjectTransform& pose) {
+  if (poseEditRoot(source).get() != &root || !ValidPose(pose)) return false;
+  auto& entries = mPoseEdit->poses;
+  if (SamePose(entries.front().after, pose)) return false;
+  const auto& start = entries.front().before;
+  const auto world = AsPose(pose);
+  const bool unchangedBasis = start.rotation == pose.rotation && start.scale == pose.scale;
+  std::vector<std::pair<std::shared_ptr<AssimpInstance>, ScriptObjectTransform>> staged;
+  staged.reserve(entries.size());
+  for (std::size_t i = 0; i < entries.size(); ++i) {
+    auto item = entries[i].instance.lock();
+    if (!item) return false;
+    auto next = i == 0 ? pose : entries[i].before;
+    if (i != 0 && !SamePose(start, pose)) {
+      if (unchangedBasis) next.position += pose.position - start.position;
+      else next = AsTransform(ComposePose(world, RelativePose(AsPose(start), AsPose(next))));
+    }
+    if (!ValidPose(next)) return false;
+    staged.emplace_back(std::move(item), next);
+  }
+  for (std::size_t i = 0; i < entries.size(); ++i) {
+    staged[i].first->setHierarchyWorldPose(staged[i].second);
+    entries[i].after = staged[i].second;
+  }
+  return true;
+}
+
+bool AssimpSettingsContainer::finishPoseEdit(std::optional<PoseEditSource> source) {
+  if (!mPoseEdit || (source && mPoseEdit->source != *source)) return false;
+  auto edit = std::move(*mPoseEdit);
+  mPoseEdit.reset();
+  if (SamePose(edit.poses.front().before, edit.poses.front().after)) return false;
+  UndoRedoSettings record{};
+  record.ursObjectType = undoRedoObjectType::changeSubtreePose;
+  record.ursEditMode = record.ursSavedEditMode = edit.editMode;
+  record.ursSelectedInstance = record.ursSavedSelectedInstance = edit.selection;
+  record.ursPoseEdits = std::move(edit.poses);
+  mUndoStack.push(std::move(record));
+  removeRedoStack();
+  return true;
+}
 
 AssimpSettingsContainer::AssimpSettingsContainer(std::shared_ptr<AssimpInstance> nullInstance) {
   mNullInstance = nullInstance;
 }
 
 void AssimpSettingsContainer::removeStacks() {
+  mPoseEdit.reset();
   /* kill undo and redo, i.e., when loading a config */
   std::stack<UndoRedoSettings> emptyUndoStack = std::stack<UndoRedoSettings>();
   mUndoStack.swap(emptyUndoStack);
@@ -85,6 +171,7 @@ void AssimpSettingsContainer::applyDeleteInstance(std::shared_ptr<AssimpInstance
 }
 
 void AssimpSettingsContainer::applyEditInstanceSettings(std::shared_ptr<AssimpInstance> instance, InstanceSettings newSettings, InstanceSettings oldSettings) {
+  finishPoseEdit();
   Logger::log(1, "%s: save instance settings\n", __FUNCTION__);
 
   UndoRedoSettings undoSettings;
@@ -106,6 +193,17 @@ void AssimpSettingsContainer::applyEditInstanceSettings(std::shared_ptr<AssimpIn
   removeRedoStack();
 }
 
+void AssimpSettingsContainer::applyInstanceGroup(std::vector<AuthoredInstanceEdit> edits) {
+  if (edits.empty()) return;
+  UndoRedoSettings record{};
+  record.ursObjectType = undoRedoObjectType::changeInstanceGroup;
+  record.ursEditMode = record.ursSavedEditMode = getInstanceEditModeCallbackFunction();
+  record.ursSelectedInstance = record.ursSavedSelectedInstance = getSelectedInstanceCallbackFunction();
+  record.ursInstanceEdits = std::move(edits);
+  mUndoStack.push(std::move(record));
+  removeRedoStack();
+}
+
 void AssimpSettingsContainer::applyNewMultiInstance(std::vector<std::shared_ptr<AssimpInstance>> instances, int selectedInstanceId, int prevSelectedInstanceId) {
   Logger::log(1, "%s: save multi instance\n", __FUNCTION__);
 
@@ -122,7 +220,6 @@ void AssimpSettingsContainer::applyNewMultiInstance(std::vector<std::shared_ptr<
     instSettings.aisSavedInstanceSettings = instance->getInstanceSettings();
 
     undoSettings.ursMultiInstanceSettings.amisMultiInstanceSettings.emplace_back(instSettings);
-    undoSettings.ursMultiInstanceSettings.amisModelFileName = instance->getModel()->getModelFileName();
   }
 
   mUndoStack.push(undoSettings);
@@ -241,6 +338,17 @@ void AssimpSettingsContainer::applyEditCameraSettings(std::shared_ptr<Camera> ca
   removeRedoStack();
 }
 
+void AssimpSettingsContainer::applyGameUI(game_ui::Document& document, game_ui::Document next) {
+  UndoRedoSettings record{};
+  record.ursObjectType = undoRedoObjectType::changeGameUI;
+  record.ursUIDocument = &document; // Stable renderer-owned document; history is reset on scene replacement.
+  record.ursUIBefore = document;
+  record.ursUIAfter = next;
+  mUndoStack.emplace(std::move(record));
+  document = std::move(next);
+  removeRedoStack();
+}
+
 int AssimpSettingsContainer::getUndoSize() {
   return mUndoStack.size();
 }
@@ -258,6 +366,23 @@ void AssimpSettingsContainer::undo() {
   Logger::log(2, "%s: found undo for type %i\n", __FUNCTION__, undoSettings.ursObjectType);
 
   switch (undoSettings.ursObjectType) {
+    case undoRedoObjectType::changeInstanceGroup:
+      for (const auto& edit : undoSettings.ursInstanceEdits) {
+        if (const auto item = edit.instance.lock()) {
+          item->setInstanceSettings(edit.before);
+          item->setRotation(edit.before.isWorldRotation);
+        }
+      }
+      break;
+    case undoRedoObjectType::changeGameUI:
+      if (undoSettings.ursUIDocument) *undoSettings.ursUIDocument = undoSettings.ursUIBefore;
+      break;
+    case undoRedoObjectType::changeSubtreePose:
+      for (const auto& edit : undoSettings.ursPoseEdits)
+        if (const auto item = edit.instance.lock()) item->setHierarchyWorldPose(edit.before);
+      setInstanceEditModeCallbackFunction(undoSettings.ursSavedEditMode);
+      setSelectedInstanceCallbackFunction(undoSettings.ursSavedSelectedInstance);
+      break;
     case undoRedoObjectType::changeInstance:
       {
         if (std::shared_ptr<AssimpInstance> instance = undoSettings.ursInstanceSettings.aisInstance.lock()) {
@@ -380,6 +505,23 @@ void AssimpSettingsContainer::redo() {
   Logger::log(2, "%s: found redo for type %i\n", __FUNCTION__, redoSettings.ursObjectType);
 
   switch (redoSettings.ursObjectType) {
+    case undoRedoObjectType::changeInstanceGroup:
+      for (const auto& edit : redoSettings.ursInstanceEdits) {
+        if (const auto item = edit.instance.lock()) {
+          item->setInstanceSettings(edit.after);
+          item->setRotation(edit.after.isWorldRotation);
+        }
+      }
+      break;
+    case undoRedoObjectType::changeGameUI:
+      if (redoSettings.ursUIDocument) *redoSettings.ursUIDocument = redoSettings.ursUIAfter;
+      break;
+    case undoRedoObjectType::changeSubtreePose:
+      for (const auto& edit : redoSettings.ursPoseEdits)
+        if (const auto item = edit.instance.lock()) item->setHierarchyWorldPose(edit.after);
+      setInstanceEditModeCallbackFunction(redoSettings.ursEditMode);
+      setSelectedInstanceCallbackFunction(redoSettings.ursSelectedInstance);
+      break;
     case undoRedoObjectType::changeInstance:
       {
         if (std::shared_ptr<AssimpInstance> instance = redoSettings.ursInstanceSettings.aisInstance.lock()) {
@@ -464,10 +606,13 @@ void AssimpSettingsContainer::redo() {
       break;
     case undoRedoObjectType::multiInstance:
       {
-        std::shared_ptr<AssimpModel> model = instanceGetModelCallbackFunction(redoSettings.ursMultiInstanceSettings.amisModelFileName);
-        if (!model) {
-          Logger::log(1, "%s error: model '%s' is no longer loaded, skipping redo\n", __FUNCTION__, redoSettings.ursMultiInstanceSettings.amisModelFileName.c_str());
-          return;
+        // Validate every exact model before restoring any member of a mixed-model group.
+        for (const auto& entry : redoSettings.ursMultiInstanceSettings.amisMultiInstanceSettings) {
+          const auto model = entry.aisDeletedInstance ? entry.aisDeletedInstance->getModel() : nullptr;
+          if (!model || instanceGetModelCallbackFunction(model->getModelFileNamePath()) != model) {
+            Logger::log(1, "%s error: an instance model is no longer loaded, skipping group redo\n", __FUNCTION__);
+            return;
+          }
         }
 
         for (auto& instSettings : redoSettings.ursMultiInstanceSettings.amisMultiInstanceSettings) {

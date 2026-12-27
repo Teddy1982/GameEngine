@@ -1,0 +1,23 @@
+prefab-version: 1
+name: Spawned Target
+object:
+  model-file: Models/voxel/Voxel.glb
+  position: [0, 0, 0]
+  rotation: [0, 0, 0]
+  scale: 1
+  swap-axes: false
+  1st-anim-clip-number: 0
+  2nd-anim-clip-number: 0
+  anim-clip-speed: 1
+  anim-blend-factor: 0
+  gameplay:
+    tag: Target
+    layer: 0
+    active: true
+  scripting:
+    variables:
+      Health: {type: int, value: 25}
+    components:
+      - class: Example.EventHealth
+        project: demo
+        enabled: true

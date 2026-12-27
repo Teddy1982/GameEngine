@@ -23,6 +23,8 @@
 
 #include <assimp/material.h>
 
+#include "../scripting/ScriptTypes.h"
+
 #include <ffx_cacao.h>
 
 #include "Enums.h"
@@ -96,6 +98,13 @@ struct VkSkyboxMesh {
   std::vector<VkSkyboxVertex> vertices{};
 };
 
+// Match the std430 AssimpInstanceAppearance in shader/assimp_scene.glsl.
+struct alignas(16) AssimpInstanceAppearance {
+  glm::vec4 selection{1.0f, 0.0f, 0.0f, 0.0f}; // Highlight multiplier, pick ID, reserved.
+  glm::vec4 tint{1.0f}; // Linear RGB only; alpha is unchanged.
+};
+static_assert(sizeof(AssimpInstanceAppearance) == 32 && offsetof(AssimpInstanceAppearance, tint) == 16);
+
 struct PerInstanceAnimData {
   uint32_t firstAnimClipNum;
   uint32_t secondAnimClipNum;
@@ -131,24 +140,8 @@ struct TimeOfDayLightParameters {
   glm::vec3 lightColor{};
 };
 
-inline constexpr std::size_t MaxPointLights = 32;
-
-struct PointLight {
-  glm::vec3 position{0.0f, 2.0f, 0.0f};
-  glm::vec3 color{1.0f};
-  float intensity = 1.0f;
-  float range = 10.0f;
-
-  bool isValid() const {
-    for (int axis = 0; axis < 3; ++axis) {
-      if (!std::isfinite(position[axis]) || !std::isfinite(color[axis]) ||
-          color[axis] < 0.0f || color[axis] > 1.0f) return false;
-    }
-    return std::isfinite(intensity) && intensity >= 0.0f && std::isfinite(range) && range >= 0.01f;
-  }
-
-  bool operator==(const PointLight&) const = default;
-};
+inline constexpr std::size_t MaxPointLights = scripting::MaxScriptPointLights;
+using PointLight = scripting::ScriptPointLight;
 
 // Keep this layout in sync with the std140 block in shader/assimp_lighting.glsl.
 struct alignas(16) VkPointLight {
@@ -156,15 +149,36 @@ struct alignas(16) VkPointLight {
   glm::vec4 colorAndIntensity;
 };
 
+// Four vec4s in the shared scene UBO (shader/assimp_scene.glsl).
+struct alignas(16) VkSceneLighting {
+  glm::vec4 lightPos;
+  glm::vec4 lightColor;
+  glm::vec4 fogDensityAndColor; // Density in x, linear RGB in yzw.
+  glm::vec4 ambientLight;
+};
+
+inline VkSceneLighting composeSceneLighting(glm::vec4 lightPos, glm::vec3 authoredColor, float authoredIntensity,
+    float authoredFogDensity, const scripting::ScriptEnvironmentOverrides& overrides) {
+  const float intensity = overrides.mainLightIntensity.value_or(authoredIntensity);
+  const auto main = overrides.mainLightColor.value_or(authoredColor) * intensity;
+  const float fog = overrides.fogEnabled.value_or(true) ? overrides.fogDensity.value_or(authoredFogDensity) : 0.0f;
+  const auto fogColor = overrides.fogColor.value_or(main * 0.25f);
+  const auto ambient = overrides.ambientLight.value_or(glm::max(main, glm::vec3(0.05f)) * 0.1f);
+  return {lightPos, glm::vec4(main, intensity), glm::vec4(fog, fogColor), glm::vec4(ambient, 0.0f)};
+}
+
 struct VkUploadMatrices {
   glm::mat4 viewMatrix{};
   glm::mat4 projectionMatrix{};
-  glm::mat4 lightAndFogMatrix{};
+  VkSceneLighting lighting{};
   alignas(16) glm::uvec4 pointLightInfo{0u}; // x: number of active lights
   std::array<VkPointLight, MaxPointLights> pointLights{};
 };
 
 static_assert(sizeof(VkPointLight) == 32 && offsetof(VkPointLight, colorAndIntensity) == 16);
+static_assert(sizeof(VkSceneLighting) == 64 && offsetof(VkSceneLighting, lightColor) == 16 &&
+              offsetof(VkSceneLighting, fogDensityAndColor) == 32 && offsetof(VkSceneLighting, ambientLight) == 48);
+static_assert(offsetof(VkUploadMatrices, lighting) == 128);
 static_assert(offsetof(VkUploadMatrices, pointLightInfo) == 192);
 static_assert(offsetof(VkUploadMatrices, pointLights) == 208);
 
@@ -335,6 +349,8 @@ struct VkRenderData {
   bool rdDrawGroundTriangles = false;
   bool rdDrawPhysXContactTriangles = false;
   bool rdDrawAudioRanges = false;
+  bool rdDrawScriptDebug = false;
+  unsigned rdScriptDebugCategories = 0xF;
   bool rdDrawAudioSurfaces = false;
   bool rdDrawInstancePaths = false;
 
@@ -442,7 +458,7 @@ struct VkRenderData {
   VkCommandBuffer rdComputeCommandBuffer = VK_NULL_HANDLE;
 
   VkSemaphore rdPresentSemaphore = VK_NULL_HANDLE;
-  VkSemaphore rdRenderSemaphore = VK_NULL_HANDLE;
+  std::vector<VkSemaphore> rdPresentReady; // A present wait is retired when its swapchain image is reacquired.
   VkSemaphore rdGraphicSemaphore = VK_NULL_HANDLE;
   VkSemaphore rdComputeSemaphore = VK_NULL_HANDLE;
   VkFence rdRenderFence = VK_NULL_HANDLE;

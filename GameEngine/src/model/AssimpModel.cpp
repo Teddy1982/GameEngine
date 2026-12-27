@@ -228,7 +228,7 @@ bool AssimpModel::loadModel(VkRenderData &renderData, std::string modelFilename,
     /* store inverse scaling factor in first element of lookup row */
     const int LOOKUP_SIZE = 1023 + 1;
 
-    std::vector<glm::vec4> emptyTranslateVector(LOOKUP_SIZE, glm::vec4(0.0f));
+    std::vector<glm::vec4> emptyTranslateVector(LOOKUP_SIZE, glm::vec4(0, 0, 0, 1));
     emptyTranslateVector.at(0) = glm::vec4(0.0f);
 
     std::vector<glm::vec4> emptyRotateVector(LOOKUP_SIZE, glm::vec4(0.0f, 0.0f, 0.0f, 1.0f)); // x, y, z, w
@@ -238,7 +238,7 @@ bool AssimpModel::loadModel(VkRenderData &renderData, std::string modelFilename,
     emptyScaleVector.at(0) = glm::vec4(0.0f);
 
     /* init all transform values with defaults  */
-    for (int i = 0; i < mBoneList.size() * mAnimClips.at(0)->getNumChannels(); ++i) {
+    for (std::size_t i = 0; i < mBoneList.size() * mAnimClips.size(); ++i) {
       animLookupData.insert(animLookupData.end(), emptyTranslateVector.begin(), emptyTranslateVector.end());
       animLookupData.insert(animLookupData.end(), emptyRotateVector.begin(), emptyRotateVector.end());
       animLookupData.insert(animLookupData.end(), emptyScaleVector.begin(), emptyScaleVector.end());
@@ -512,34 +512,34 @@ void AssimpModel::draw(VkRenderData &renderData, bool selectionModeActive) {
   }
 }
 
-void AssimpModel::drawInstanced(VkRenderData &renderData, uint32_t instanceCount, bool selectionModeActive) {
+void AssimpModel::drawInstanced(VkRenderData &renderData, std::span<const InstanceDrawRange> ranges, bool selectionModeActive) {
   for (unsigned int i = 0; i < mModelMeshes.size(); ++i) {
-    drawInstanced(renderData, i, instanceCount, selectionModeActive, false);
+    drawInstanced(renderData, i, ranges, selectionModeActive, false);
   }
 }
 
-void AssimpModel::drawInstancedNoMorphAnims(VkRenderData &renderData, uint32_t instanceCount, bool selectionModeActive) {
+void AssimpModel::drawInstancedNoMorphAnims(VkRenderData &renderData, std::span<const InstanceDrawRange> ranges, bool selectionModeActive) {
   for (unsigned int i = 0; i < mModelMeshes.size(); ++i) {
     /* skip meshes with morph animations */
     if (!mModelMeshes.at(i).morphMeshes.empty()) {
       continue;
     }
-    drawInstanced(renderData, i, instanceCount, selectionModeActive, false);
+    drawInstanced(renderData, i, ranges, selectionModeActive, false);
   }
 }
 
-void AssimpModel::drawInstancedMorphAnims(VkRenderData &renderData, uint32_t instanceCount, bool selectionModeActive) {
+void AssimpModel::drawInstancedMorphAnims(VkRenderData &renderData, std::span<const InstanceDrawRange> ranges, bool selectionModeActive) {
   for (unsigned int i = 0; i < mModelMeshes.size(); ++i) {
     /* draw only meshes with morph animations */
     if (mModelMeshes.at(i).morphMeshes.empty()) {
       continue;
     }
-    drawInstanced(renderData, i, instanceCount, selectionModeActive, true);
+    drawInstanced(renderData, i, ranges, selectionModeActive, true);
   }
 }
 
 void AssimpModel::drawInstanced(VkRenderData &renderData, int bufferIndex,
-    uint32_t instanceCount, bool selectionModeActive, bool drawMorphMeshes) {
+    std::span<const InstanceDrawRange> ranges, bool selectionModeActive, bool drawMorphMeshes) {
   VkMesh& mesh = mModelMeshes.at(bufferIndex);
   // find diffuse texture by name
   VkTextureData diffuseTex{};
@@ -595,7 +595,10 @@ void AssimpModel::drawInstanced(VkRenderData &renderData, int bufferIndex,
   VkDeviceSize offset = 0;
   vkCmdBindVertexBuffers(renderData.rdCommandBuffer, 0, 1, &mVertexBuffers.at(bufferIndex).buffer, &offset);
   vkCmdBindIndexBuffer(renderData.rdCommandBuffer, mIndexBuffers.at(bufferIndex).buffer, 0, VK_INDEX_TYPE_UINT32);
-  vkCmdDrawIndexed(renderData.rdCommandBuffer, static_cast<uint32_t>(mesh.indices.size()), instanceCount, 0, 0, 0);
+  for (const auto& range : ranges) {
+    vkCmdDrawIndexed(renderData.rdCommandBuffer, static_cast<uint32_t>(mesh.indices.size()),
+                     range.instanceCount, 0, 0, range.firstInstance);
+  }
 }
 
 unsigned int AssimpModel::getTriangleCount() {
@@ -707,10 +710,6 @@ VkDescriptorSet& AssimpModel::getTransformDescriptorSet() {
 
 VkDescriptorSet& AssimpModel::getMatrixMultDescriptorSet() {
   return mMatrixMultPerModelDescriptorSet;
-}
-
-std::vector<int32_t> AssimpModel::getBoneParentIndexList() {
-  return mBoneParentIndexList;
 }
 
 void AssimpModel::setModelSettings(ModelSettings settings) {

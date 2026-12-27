@@ -1,0 +1,24 @@
+version: 1
+inputs:
+  Jump:
+    kind: action
+    bindings:
+      - {device: key, code: 32}
+      - {device: gamepadButton, code: 0}
+  Move:
+    kind: axis2D
+    bindings:
+      - {device: key, code: 68}
+      - {device: key, code: 65, inverted: true}
+      - {device: key, code: 87, component: 1}
+      - {device: key, code: 83, component: 1, inverted: true}
+      - {device: gamepadAxis, code: 0}
+      - {device: gamepadAxis, code: 1, component: 1, inverted: true}
+  SavePosition:
+    kind: action
+    bindings:
+      - {device: key, code: 75}
+  LoadPosition:
+    kind: action
+    bindings:
+      - {device: key, code: 76}

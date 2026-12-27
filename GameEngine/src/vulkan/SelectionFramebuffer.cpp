@@ -155,4 +155,5 @@ void SelectionFramebuffer::cleanup(VkRenderData &renderData) {
   for (auto &fb : renderData.rdSelectionFramebuffers) {
     vkDestroyFramebuffer(renderData.rdVkbDevice.device, fb, nullptr);
   }
+  renderData.rdSelectionFramebuffers.clear();
 }

@@ -16,6 +16,7 @@ class Camera {
     void setName(std::string name);
 
     void updateCamera(VkRenderData& renderData, const float deltaTime);
+    void refreshViewDirection();
     void moveCameraTo(glm::vec3 position);
 
     glm::vec3 getWorldPosition();
@@ -56,7 +57,6 @@ class Camera {
     glm::vec3 mUpDirection = glm::vec3(0.0f);
 
 private:
-    void updateCameraView(VkRenderData& renderData, const float deltaTime);
     void updateCameraPosition(VkRenderData& renderData, const float deltaTime);
 
     CameraSettings mCamSettings{};
